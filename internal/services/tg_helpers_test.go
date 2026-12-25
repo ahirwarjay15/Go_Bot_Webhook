@@ -4,8 +4,8 @@ import "testing"
 
 func TestApplyDefaultItalicToPlainText(t *testing.T) {
 	cases := []struct {
-		name string
-		params map[string]any
+		name     string
+		params   map[string]any
 		wantText string
 		wantMode string
 	}{

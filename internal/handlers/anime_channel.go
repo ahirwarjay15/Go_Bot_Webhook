@@ -20,6 +20,7 @@ import (
 
 const StateAnimeChannel = "AnimeChannel:waiting"
 const animeChannelRequestID = 5201
+
 var animeChannelCache sync.Map
 
 func animeChannelFilter(botID int64) bson.M {
@@ -57,7 +58,7 @@ func animeChannelPickerKeyboard() *gotgbot.ReplyKeyboardMarkup {
 			RequestChat: &gotgbot.KeyboardButtonRequestChat{
 				RequestId: animeChannelRequestID, ChatIsChannel: true,
 				UserAdministratorRights: &gotgbot.ChatAdministratorRights{CanManageChat: true},
-				RequestTitle: true, RequestUsername: true,
+				RequestTitle:            true, RequestUsername: true,
 			},
 		}}},
 		ResizeKeyboard: true, OneTimeKeyboard: true,
@@ -126,7 +127,9 @@ func HandleAnimeChannelInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.
 	}
 	id := msg.From.Id
 	data := store.GetData(id, id)
-	answer := func(text string) { _, _ = b.SendMessage(id, FormatInputPrompt(text), &gotgbot.SendMessageOpts{ParseMode: "HTML"}) }
+	answer := func(text string) {
+		_, _ = b.SendMessage(id, FormatInputPrompt(text), &gotgbot.SendMessageOpts{ParseMode: "HTML"})
+	}
 	var channelID int64
 	if msg.ChatShared != nil {
 		if msg.ChatShared.RequestId != animeChannelRequestID {
@@ -145,7 +148,7 @@ func HandleAnimeChannelInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.
 		answer("Choose a links channel different from the file storage channel.")
 		return true
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	chat, err := b.GetChatWithContext(bg, channelID, nil)
 	if err != nil || chat == nil || chat.Type != "channel" {
 		answer("The bot cannot access this channel. Add it as an administrator and try again.")

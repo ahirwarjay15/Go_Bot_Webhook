@@ -17,13 +17,13 @@ import (
 )
 
 type animeGenerationSession struct {
-	SourceChannelID int64                `bson:"source_channel_id"`
-	DestinationChatID int64              `bson:"destination_chat_id"`
-	PanelID         int64                `bson:"panel_id"`
-	PromptID        int64                `bson:"prompt_id"`
-	Items           []animeCollectedItem `bson:"items"`
-	DeliveryScope   string               `bson:"delivery_scope"`
-	CreatedAt       time.Time            `bson:"created_at"`
+	SourceChannelID   int64                `bson:"source_channel_id"`
+	DestinationChatID int64                `bson:"destination_chat_id"`
+	PanelID           int64                `bson:"panel_id"`
+	PromptID          int64                `bson:"prompt_id"`
+	Items             []animeCollectedItem `bson:"items"`
+	DeliveryScope     string               `bson:"delivery_scope"`
+	CreatedAt         time.Time            `bson:"created_at"`
 }
 
 func animeSessionKey(botID, userID int64) string {
@@ -35,11 +35,11 @@ func animeCollectionScope(userID, panelID int64) string {
 }
 
 func createAnimeSession(ctx context.Context, db *mongo.Database, botID, userID, source, destination, panelID, promptID int64, items []animeCollectedItem) error {
-	_, err := db.Collection("anime_generation_sessions").InsertOne(ctx, bson.M{
+	_, err := db.Collection("anime_generation_sessions").UpdateOne(ctx, bson.M{"_id": animeSessionKey(botID, userID), "panel_id": panelID, "destination_chat_id": destination}, bson.M{"$setOnInsert": bson.M{
 		"_id": animeSessionKey(botID, userID), "source_channel_id": source, "destination_chat_id": destination,
 		"panel_id": panelID, "prompt_id": promptID, "items": items, "created_at": time.Now().UTC(),
 		"delivery_scope": animeCollectionScope(userID, panelID),
-	})
+	}}, options.UpdateOne().SetUpsert(true))
 	return err
 }
 
@@ -79,12 +79,12 @@ func animeItemIdentity(item animeCollectedItem) string {
 }
 
 type animeLinkRecord struct {
-	State           string `bson:"state"`
-	SourceMessageID int64  `bson:"source_message_id"`
-	RecordKey       string `bson:"record_key"`
-	Link            string `bson:"link"`
-	MessageID       int64  `bson:"message_id"`
-	Attempt         string `bson:"attempt"`
+	State           string    `bson:"state"`
+	SourceMessageID int64     `bson:"source_message_id"`
+	RecordKey       string    `bson:"record_key"`
+	Link            string    `bson:"link"`
+	MessageID       int64     `bson:"message_id"`
+	Attempt         string    `bson:"attempt"`
 	CreatedAt       time.Time `bson:"created_at"`
 	UpdatedAt       time.Time `bson:"updated_at"`
 }
@@ -93,7 +93,9 @@ type animeUncertainDelivery struct {
 	Key, Link, Attempt string
 }
 
-func (e *animeUncertainDelivery) Error() string { return "anime destination send has an uncertain outcome" }
+func (e *animeUncertainDelivery) Error() string {
+	return "anime destination send has an uncertain outcome"
+}
 
 var animeLinkLocks [256]sync.Mutex
 

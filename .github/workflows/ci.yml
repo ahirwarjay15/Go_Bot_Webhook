@@ -33,7 +33,7 @@ jobs:
         run: go test ./... -count=1
       - name: Race tests
         run: go test -race ./...
-      - name: Anime delivery journal integration
+      - name: Local replica set and fake HTTP integration
         shell: bash
         run: |
           set -euo pipefail
@@ -48,8 +48,13 @@ jobs:
             if docker exec anime-fixture-mongo mongosh --quiet --port 27099 --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)' >/dev/null 2>&1; then break; fi
             sleep 1
           done
-          go test -race -tags integration ./internal/handlers -run '^TestLocalAnimeDestinationJournal$' -count=1
-      - name: Build
-        run: go build ./...
-      - name: Verify container build
-        run: docker build -t bot-go:ci .
+          go test -race -tags integration ./... -count=1 -timeout=5m
+      - name: Production build
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -ldflags="-s -w" ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Package Go endpoints offline from Vercel accounts
+        run: |
+          npm install --prefix "$RUNNER_TEMP/build" --ignore-scripts @vercel/go@42.0.1 @vercel/build-utils@15.17.0
+          NODE_PATH="$RUNNER_TEMP/build/node_modules" node scripts/verify-vercel.cjs

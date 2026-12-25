@@ -410,12 +410,27 @@ func PatchSetting(ctx context.Context, db *mongo.Database, key string, values, d
 	if len(insert) > 0 {
 		update["$setOnInsert"] = insert
 	}
-	_, err := db.Collection("settings").UpdateOne(
-		ctx,
-		bson.M{"key": key, "channel": bson.M{"$exists": false}},
-		update,
-		options.UpdateOne().SetUpsert(true),
-	)
+	apply := func(ctx context.Context) error {
+		_, err := db.Collection("settings").UpdateOne(ctx, bson.M{"key": key, "channel": bson.M{"$exists": false}}, update, options.UpdateOne().SetUpsert(true))
+		return err
+	}
+	// A replay after sending a panel must not toggle a setting back.
+	scope := services.Scope(ctx)
+	if scope == "" {
+		return apply(ctx)
+	}
+	session, err := db.Client().StartSession()
+	if err != nil {
+		return err
+	}
+	defer session.EndSession(ctx)
+	_, err = session.WithTransaction(ctx, func(tx context.Context) (any, error) {
+		receipt, err := db.Collection("wh_effects").UpdateOne(tx, bson.M{"_id": scope + ":setting:" + key}, bson.M{"$setOnInsert": bson.M{"event": scope, "state": "confirmed"}}, options.UpdateOne().SetUpsert(true))
+		if err != nil || receipt.UpsertedCount == 0 {
+			return nil, err
+		}
+		return nil, apply(tx)
+	})
 	return err
 }
 

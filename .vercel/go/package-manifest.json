@@ -1,0 +1,164 @@
+{
+  "version": "20260304",
+  "runtime": "go",
+  "runtimeVersion": {
+    "requested": "1.27.5",
+    "resolved": "1.27.5"
+  },
+  "dependencies": [
+    {
+      "name": "github.com/google/uuid",
+      "type": "direct",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v1.6.0",
+      "resolved": "v1.6.0",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "github.com/joho/godotenv",
+      "type": "direct",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v1.5.1",
+      "resolved": "v1.5.1",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "github.com/PaulSonOfLars/gotgbot/v2",
+      "type": "direct",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v2.0.0-rc.37",
+      "resolved": "v2.0.0-rc.37",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "github.com/vercel/go-bridge",
+      "type": "direct",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v0.0.0-20260827232521-cfc76d26d554",
+      "resolved": "v0.0.0-20260827232521-cfc76d26d554",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "go.mongodb.org/mongo-driver/v2",
+      "type": "direct",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v2.11.0",
+      "resolved": "v2.11.0",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "github.com/aws/aws-lambda-go",
+      "type": "transitive",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v1.54.0",
+      "resolved": "v1.54.0",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "github.com/klauspost/compress",
+      "type": "transitive",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v1.21.0",
+      "resolved": "v1.21.0",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "github.com/xdg-go/scram",
+      "type": "transitive",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v1.4.1",
+      "resolved": "v1.4.1",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "github.com/xdg-go/stringprep",
+      "type": "transitive",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v1.0.5",
+      "resolved": "v1.0.5",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "github.com/youmark/pkcs8",
+      "type": "transitive",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v0.0.0-20240726163527-a2c0da244d78",
+      "resolved": "v0.0.0-20240726163527-a2c0da244d78",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "golang.org/x/crypto",
+      "type": "transitive",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v0.62.0",
+      "resolved": "v0.62.0",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "golang.org/x/net",
+      "type": "transitive",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v0.65.0",
+      "resolved": "v0.65.0",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "golang.org/x/sync",
+      "type": "transitive",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v0.25.0",
+      "resolved": "v0.25.0",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    },
+    {
+      "name": "golang.org/x/text",
+      "type": "transitive",
+      "scopes": [
+        "prod"
+      ],
+      "requested": "v0.45.0",
+      "resolved": "v0.45.0",
+      "source": "registry",
+      "sourceUrl": "https://proxy.golang.org"
+    }
+  ]
+}

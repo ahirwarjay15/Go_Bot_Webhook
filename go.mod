@@ -6,10 +6,12 @@ require (
 	github.com/PaulSonOfLars/gotgbot/v2 v2.0.0-rc.37
 	github.com/google/uuid v1.6.0
 	github.com/joho/godotenv v1.5.1
+	github.com/vercel/go-bridge v0.0.0-20260827232521-cfc76d26d554
 	go.mongodb.org/mongo-driver/v2 v2.11.0
 )
 
 require (
+	github.com/aws/aws-lambda-go v1.54.0 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/xdg-go/scram v1.4.1 // indirect
 	github.com/xdg-go/stringprep v1.0.5 // indirect

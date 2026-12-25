@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,7 +91,7 @@ func (r *FileRepository) ReserveCode(ctx context.Context, length int) (string, e
 
 func (r *FileRepository) insertUnique(ctx context.Context, doc bson.M) (bson.M, error) {
 	for i := 0; i < 8; i++ {
-		_, err := r.DB.Collection("files").InsertOne(ctx, doc)
+		err := r.insertRecord(ctx, doc)
 		if err == nil {
 			return doc, nil
 		}
@@ -135,7 +136,7 @@ func (r *FileRepository) SaveFile(
 		} else if replyMarkup != nil {
 			doc["reply_markup"] = replyMarkup
 		}
-		_, err = r.DB.Collection("files").InsertOne(ctx, doc)
+		err = r.insertRecord(ctx, doc)
 		if err == nil {
 			return doc, nil
 		}
@@ -407,4 +408,36 @@ func normalizeBSONValue(v any) any {
 // BSONToJSON safely converts any BSON value (including nested bson.D) to standard JSON bytes.
 func BSONToJSON(v any) ([]byte, error) {
 	return json.Marshal(normalizeBSONValue(v))
+}
+
+type originKey struct{}
+
+func WithOrigin(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, originKey{}, id)
+}
+func (r *FileRepository) insertRecord(ctx context.Context, doc bson.M) error {
+	scope, _ := ctx.Value(originKey{}).(string)
+	if scope == "" {
+		_, err := r.DB.Collection("files").InsertOne(ctx, doc)
+		return err
+	}
+	suffix, err := randomCode(15)
+	if err != nil {
+		return err
+	}
+	doc["suffix"] = suffix
+	id := fmt.Sprintf("webhook:%s:%x", scope, sha256.Sum256([]byte(fmt.Sprint(doc["id"]))))
+	var saved bson.M
+	err = r.DB.Collection("files").FindOneAndUpdate(ctx, bson.M{"_id": id}, bson.M{"$setOnInsert": doc}, options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)).Decode(&saved)
+	if err == nil {
+		doc["key"] = saved["key"]
+		doc["suffix"] = saved["suffix"]
+	}
+	return err
+}
+func RecordToken(doc bson.M, key string) (string, error) {
+	if suffix, ok := doc["suffix"].(string); ok && len(suffix) == 15 && len(key) == 7 && IsAlphaNumASCII(key+suffix) {
+		return key + suffix, nil
+	}
+	return BuildDeeplinkToken(key)
 }

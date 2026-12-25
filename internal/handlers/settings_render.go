@@ -258,9 +258,13 @@ func RenderStart(ctx context.Context, b *gotgbot.Bot, q *gotgbot.CallbackQuery, 
 	_ = db.Collection("settings").FindOne(ctx, bson.M{"key": "start_message"}).Decode(&cfg)
 	capS, medS, abS := StartStatusLines(cfg)
 	enabled := true
-	if v, ok := cfg["enabled"].(bool); ok { enabled = v }
+	if v, ok := cfg["enabled"].(bool); ok {
+		enabled = v
+	}
 	status, toggle := "Enabled", "DISABLE"
-	if !enabled { status, toggle = "Disabled", "ENABLE" }
+	if !enabled {
+		status, toggle = "Disabled", "ENABLE"
+	}
 	text := fmt.Sprintf("START MESSAGE\n\nCustomize bot's start message using the following options.\n\nStatus: %s\nCaption: %s\nMedia: %s\nAbout: %s", status, capS, medS, abS)
 	EditSettingsPage(b, q, text, SettingsKB([][]kbButton{
 		{{"CAPTION", "settings:start_text"}, {"MEDIA", "settings:start_poster"}},
@@ -472,7 +476,9 @@ func RenderInvalid(ctx context.Context, b *gotgbot.Bot, q *gotgbot.CallbackQuery
 	_ = db.Collection("settings").FindOne(ctx, bson.M{"key": "invalid_post"}).Decode(&cfg)
 	enabled, _ := cfg["enabled"].(bool)
 	status, toggle := "Disabled", "ENABLE"
-	if enabled { status, toggle = "Enabled", "DISABLE" }
+	if enabled {
+		status, toggle = "Enabled", "DISABLE"
+	}
 	capText, _ := cfg["text"].(string)
 	capStatus := "Added ✅"
 	if capText == "" || capText == DefaultInvalid {
@@ -705,7 +711,7 @@ func HandleSettingsCommand(b *gotgbot.Bot, ctx *ext.Context, settings *config.Se
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}

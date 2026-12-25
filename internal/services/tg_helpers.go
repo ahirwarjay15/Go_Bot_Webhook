@@ -20,6 +20,7 @@ type NoPreviewBotClient struct {
 	flood        floodGate
 	lifetime     context.Context
 	OnPollResult func(bool)
+	Intercept    func(context.Context, string, map[string]any, func() (json.RawMessage, error)) (json.RawMessage, error)
 }
 
 func NewNoPreviewBotClient() *NoPreviewBotClient {
@@ -37,7 +38,7 @@ func NewNoPreviewBotClient() *NoPreviewBotClient {
 	}
 	return &NoPreviewBotClient{
 		flood: floodGate{
-			outgoing: deadlineGate{scope: "outgoing"},
+			outgoing:    deadlineGate{scope: "outgoing"},
 			pollingGate: deadlineGate{scope: "polling"},
 		},
 		BaseBotClient: &gotgbot.BaseBotClient{
@@ -84,6 +85,11 @@ func (c *NoPreviewBotClient) RequestWithContext(
 			defer stop()
 			ctx = req
 		}
+	}
+	if c.Intercept != nil {
+		return c.Intercept(ctx, method, params, func() (json.RawMessage, error) {
+			return c.BaseBotClient.RequestWithContext(ctx, token, method, params, opts)
+		})
 	}
 	gate := &c.flood.outgoing
 	if method == "getUpdates" {
@@ -240,3 +246,27 @@ func GetChatMemberByRef(ctx context.Context, bot *gotgbot.Bot, chatRef string, u
 	}
 	return out, nil
 }
+
+func (c *NoPreviewBotClient) Bind(ctx context.Context) { c.lifetime = ctx }
+func RequestContext(bot *gotgbot.Bot) context.Context {
+	if bot != nil {
+		if c, ok := bot.BotClient.(*NoPreviewBotClient); ok && c.lifetime != nil {
+			return c.lifetime
+		}
+	}
+	return context.Background()
+}
+
+type scopeKey struct{}
+
+func WithScope(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, scopeKey{}, id)
+}
+func Scope(ctx context.Context) string { v, _ := ctx.Value(scopeKey{}).(string); return v }
+
+type stepKey struct{}
+
+func WithStep(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, stepKey{}, strconv.Itoa(n))
+}
+func Step(ctx context.Context) string { v, _ := ctx.Value(stepKey{}).(string); return v }

@@ -1,12 +1,10 @@
 package handlers
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext"
@@ -316,7 +314,7 @@ func handleFileGenerate(b *gotgbot.Bot, q *gotgbot.CallbackQuery, settings *conf
 		ParseMode: "HTML",
 	})
 
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	repo := database.NewFileRepository(db.DB)
 
 	type copyOutcome struct {
@@ -326,15 +324,8 @@ func handleFileGenerate(b *gotgbot.Bot, q *gotgbot.CallbackQuery, settings *conf
 		err         error
 	}
 	outcomes := make([]copyOutcome, len(collected))
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-
 	for i, item := range collected {
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(idx int, it collectedFileItem) {
-			defer wg.Done()
-			defer func() { <-sem }()
+		func(idx int, it collectedFileItem) {
 			if it.FromStorageChannel {
 				outcomes[idx] = copyOutcome{sourceMsgID: it.SourceMessageID, buttons: it.Buttons}
 				return
@@ -355,7 +346,6 @@ func handleFileGenerate(b *gotgbot.Bot, q *gotgbot.CallbackQuery, settings *conf
 			outcomes[idx] = copyOutcome{sourceMsgID: copied.MessageId, buttons: it.Buttons, copiedNew: true}
 		}(i, item)
 	}
-	wg.Wait()
 
 	var copiedIDs []int64
 	var firstErr error
@@ -428,7 +418,7 @@ func handleFileGenerate(b *gotgbot.Bot, q *gotgbot.CallbackQuery, settings *conf
 	if keyStr == "" {
 		keyStr, _ = record["file_key"].(string)
 	}
-	token, err := database.BuildDeeplinkToken(keyStr)
+	token, err := database.RecordToken(record, keyStr)
 	if err != nil {
 		cleanupOnFail(err)
 		return nil

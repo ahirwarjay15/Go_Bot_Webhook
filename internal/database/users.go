@@ -225,8 +225,8 @@ func RegisterActiveUser(ctx context.Context, db *mongo.Database, userID int64) (
 	mu.Lock()
 	defer mu.Unlock()
 
-	if IsBannedCached(userID) {
-		return false, nil
+	if blocked, err := Banned(ctx, db, userID); blocked || err != nil {
+		return false, err
 	}
 	if _, err := addActiveUser(ctx, db, userID); err != nil {
 		return false, err
@@ -252,7 +252,9 @@ func SetUserBanned(ctx context.Context, db *mongo.Database, userID int64, banned
 	changed := false
 	_, err = session.WithTransaction(ctx, func(sessCtx context.Context) (any, error) {
 		if banned {
-			if IsBannedCached(userID) {
+			if blocked, err := Banned(sessCtx, db, userID); err != nil {
+				return nil, err
+			} else if blocked {
 				changed = false
 				return nil, nil
 			}
@@ -681,4 +683,17 @@ func MigrateUserStorage(ctx context.Context, db *mongo.Database) (int64, error) 
 		return 0, err
 	}
 	return oldUsers + oldBans, nil
+}
+
+// Banned checks the canonical singleton in the current bot database.
+func Banned(ctx context.Context, db *mongo.Database, id int64) (bool, error) {
+	err := db.Collection("banned_users").FindOne(ctx, bson.M{"_id": BannedDocumentID, "id": bson.M{"$regex": idPattern(id)}}, options.FindOne().SetProjection(bson.M{"_id": 1})).Err()
+	if err == mongo.ErrNoDocuments {
+		return false, nil
+	}
+	return err == nil, err
+}
+func Blocked(ctx context.Context, db *mongo.Database, id int64) bool {
+	yes, err := Banned(ctx, db, id)
+	return yes || err != nil
 }

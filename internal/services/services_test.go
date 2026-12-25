@@ -115,12 +115,12 @@ func TestStoredMessageIDsPreservesLegacyDictOrder(t *testing.T) {
 
 func TestPythonParityShortenerProviderNormalization(t *testing.T) {
 	cases := map[string]string{
-		"shrinkme.io": "https://shrinkme.io/api",
-		"https://shrtfly.com/": "https://shrtfly.com/api",
+		"shrinkme.io":                   "https://shrinkme.io/api",
+		"https://shrtfly.com/":          "https://shrtfly.com/api",
 		"https://shortener.example/api": "https://shortener.example/api",
-		"https://gplinks.com": "https://api.gplinks.com/st",
-		"https://www.gplinks.in/": "https://api.gplinks.com/st",
-		"https://www.shrtfly.com/": "https://www.shrtfly.com/api",
+		"https://gplinks.com":           "https://api.gplinks.com/st",
+		"https://www.gplinks.in/":       "https://api.gplinks.com/st",
+		"https://www.shrtfly.com/":      "https://www.shrtfly.com/api",
 	}
 	for input, want := range cases {
 		got, err := NormalizedProviderURL(input)
@@ -134,7 +134,7 @@ func TestPythonParityShortenerResponseShapesAndErrors(t *testing.T) {
 	cases := []struct {
 		name string
 		data any
-		raw string
+		raw  string
 		want string
 	}{
 		{"short_url", map[string]any{"short_url": "https://short.example/abc"}, "", "https://short.example/abc"},

@@ -24,7 +24,9 @@ func TestDeliveryBlinkOrder(t *testing.T) {
 		case "sendMessage":
 			io.WriteString(w, `{"ok":true,"result":{"message_id":9,"date":1,"chat":{"id":7,"type":"private"},"text":"blink"}}`)
 		case "deleteMessage":
-			if r.FormValue("message_id") != "9" { t.Error("wrong blink message deleted") }
+			if r.FormValue("message_id") != "9" {
+				t.Error("wrong blink message deleted")
+			}
 			io.WriteString(w, `{"ok":true,"result":true}`)
 		case "copyMessage":
 			io.WriteString(w, `{"ok":true,"result":{"message_id":10}}`)
@@ -39,8 +41,12 @@ func TestDeliveryBlinkOrder(t *testing.T) {
 	bot := &gotgbot.Bot{User: gotgbot.User{Id: 1, Username: "FixtureBot"}, Token: "1:TEST", BotClient: client}
 	sendDeliveryBlink(context.Background(), bot, 7, "")
 	sendDeliveryBlink(context.Background(), bot, 7, "Blink")
-	if _, err := bot.CopyMessageWithContext(context.Background(), 7, -10042, 11, nil); err != nil { t.Fatal(err) }
+	if _, err := bot.CopyMessageWithContext(context.Background(), 7, -10042, 11, nil); err != nil {
+		t.Fatal(err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if strings.Join(calls, ",") != "sendMessage,deleteMessage,copyMessage" { t.Fatal(calls) }
+	if strings.Join(calls, ",") != "sendMessage,deleteMessage,copyMessage" {
+		t.Fatal(calls)
+	}
 }

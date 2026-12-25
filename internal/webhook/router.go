@@ -1,20 +1,6 @@
-package main
+package webhook
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"log/slog"
-	"net/http"
-	"os"
-	"os/signal"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"syscall"
-	"time"
-
 	"github.com/PaulSonOfLars/gotgbot/v2"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers"
@@ -25,230 +11,33 @@ import (
 	"github.com/ahirwarjay15/bot-go/internal/fsm"
 	bothandlers "github.com/ahirwarjay15/bot-go/internal/handlers"
 	"github.com/ahirwarjay15/bot-go/internal/services"
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
+	"strings"
 )
 
-var (
-	serviceReady      atomic.Bool
-	databaseReady     atomic.Bool
-	pollingReady      atomic.Bool
-	pollFailed        atomic.Bool
-	recoveringWorkers atomic.Int32
-)
-
-func parseLogLevel(raw string) slog.Level {
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case "DEBUG":
-		return slog.LevelDebug
-	case "WARN", "WARNING":
-		return slog.LevelWarn
-	case "ERROR":
-		return slog.LevelError
-	default:
-		return slog.LevelInfo
-	}
-}
-
-func newHealthHandler() http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if !serviceReady.Load() || pollFailed.Load() || recoveringWorkers.Load() != 0 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"status":  "starting",
-				"service": "Telegram File Bot",
-			})
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"status":  "ok",
-			"service": "Telegram File Bot",
-		})
-	}
-}
-
-func startHealthServer() *http.Server {
-	port := strings.TrimSpace(os.Getenv("PORT"))
-	if port == "" {
-		port = "10000"
-	}
-	mux := http.NewServeMux()
-	healthHandler := newHealthHandler()
-	mux.HandleFunc("/", healthHandler)
-	mux.HandleFunc("/health", healthHandler)
-
-	srv := &http.Server{
-		Addr:              "0.0.0.0:" + port,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() {
-		slog.Info("Health endpoint started", "port", port)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("Health server exited", "err", err)
-		}
-	}()
-	return srv
-}
-
-func retryDatabaseConnect(ctx context.Context, connect func(context.Context) error, initialDelay, maxDelay time.Duration) error {
-	delay := initialDelay
-	for {
-		if err := connect(ctx); err == nil {
-			return nil
-		} else {
-			if errors.Is(err, database.ErrLegacyStorage) {
-				return err
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			slog.Error("MongoDB unavailable; retrying", "delay", delay, "err", err)
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-		delay *= 2
-		if delay > maxDelay {
-			delay = maxDelay
-		}
-	}
-}
-
-func connectDatabaseWithRetry(ctx context.Context, db *database.Database, initialDelay, maxDelay time.Duration) error {
-	return retryDatabaseConnect(ctx, db.Connect, initialDelay, maxDelay)
-}
-
-func runWorkerSafely(ctx context.Context, worker func(context.Context) error) (err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("background worker panic: %v", recovered)
-		}
-	}()
-	return worker(ctx)
-}
-
-func superviseWorker(ctx context.Context, name string, restartDelay time.Duration, worker func(context.Context) error) {
-	for {
-		started := time.Now()
-		err := runWorkerSafely(ctx, worker)
-		if time.Since(started) > time.Minute {
-			restartDelay = 5 * time.Second
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			slog.Error("Background worker crashed; restarting", "worker", name, "restart_delay", restartDelay, "err", err)
-		} else {
-			slog.Error("Background worker exited unexpectedly; restarting", "worker", name, "restart_delay", restartDelay)
-		}
-		recoveringWorkers.Add(1)
-		timer := time.NewTimer(restartDelay)
-		restartDelay = min(5*time.Minute, restartDelay*2)
-		select {
-		case <-ctx.Done():
-			recoveringWorkers.Add(-1)
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		recoveringWorkers.Add(-1)
-	}
-}
-
-// Before 04:00 the most recent cleanup was yesterday. Include every
-// earlier exhausted task so missed runs cannot strand it indefinitely.
-func retryCutoff(now time.Time) time.Time {
-	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	if now.Hour() < 4 {
-		day = day.AddDate(0, 0, -1)
-	}
-	return day.UTC()
-}
-
-func runDailyDatabaseCleanupWorker(ctx context.Context, db *mongo.Database, bot *gotgbot.Bot) error {
-	tz, err := time.LoadLocation("Asia/Kolkata")
-	if err != nil {
-		tz = time.FixedZone("IST", 5*3600+30*60)
-	}
-	if _, err := services.RetryExhaustedAutoDeleteTasks(ctx, db, bot, retryCutoff(time.Now().In(tz))); err != nil {
-		return err
-	}
-	for {
-		nowLocal := time.Now().In(tz)
-		nextRun := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 4, 0, 0, 0, tz)
-		if !nextRun.After(nowLocal) {
-			nextRun = nextRun.Add(24 * time.Hour)
-		}
-		wait := time.Until(nextRun)
-		if wait < time.Second {
-			wait = time.Second
-		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-
-		retried, retryErr := services.RetryExhaustedAutoDeleteTasks(ctx, db, bot, retryCutoff(time.Now().In(tz)))
-		cutoff := time.Now().UTC().Add(-24 * time.Hour)
-		transients, tErr := database.CleanupCompletedTransients(ctx, db)
-		draftRes, dErr := db.Collection("broadcast_drafts").DeleteMany(ctx, bson.M{
-			"status":     "draft",
-			"created_at": bson.M{"$lte": cutoff},
-		})
-		expiredReqs, eErr := bothandlers.CleanupExpiredPendingJoinRequests(ctx, db)
-		if retryErr != nil || tErr != nil || dErr != nil || eErr != nil {
-			slog.Error("Daily database retention cleanup failed; will retry next day at 04:00",
-				"auto_delete_retry_err", retryErr, "transients_err", tErr, "drafts_err", dErr, "requests_err", eErr)
-			continue
-		}
-		var deletedDrafts int64
-		if draftRes != nil {
-			deletedDrafts = draftRes.DeletedCount
-		}
-		slog.Info("04:00 daily cleanup finished",
-			"auto_delete_final_retries", retried,
-			"transients", transients,
-			"old_drafts", deletedDrafts,
-			"expired_join_requests", expiredReqs,
-		)
-	}
-}
-
-func isAnimeChat(b *gotgbot.Bot, ctx *ext.Context) bool {
-	if ctx.EffectiveChat != nil && bothandlers.IsAnimeLinksChannel(b.Id, ctx.EffectiveChat.Id) {
+func isAnimeChat(b *gotgbot.Bot, ctx *ext.Context, destination int64) bool {
+	if ctx.EffectiveChat != nil && destination < 0 && destination == ctx.EffectiveChat.Id {
 		return true
 	}
 	if ctx.CallbackQuery != nil && ctx.CallbackQuery.Message != nil {
-		if bothandlers.IsAnimeLinksChannel(b.Id, ctx.CallbackQuery.Message.GetChat().Id) {
+		if destination < 0 && destination == ctx.CallbackQuery.Message.GetChat().Id {
 			return true
 		}
 	}
 	return false
 }
 
-func buildDispatcher(settings *config.Settings, db *database.Database, store *fsm.MemoryStorage) *ext.Dispatcher {
+func buildDispatcher(destination int64, onError func(error), settings *config.Settings, db *database.Database, store *fsm.MemoryStorage) *ext.Dispatcher {
 	dispatcher := ext.NewDispatcher(&ext.DispatcherOpts{
 		Error: func(_ *gotgbot.Bot, _ *ext.Context, err error) ext.DispatcherAction {
-			slog.Error("Update handler error", "err", err)
-			return ext.DispatcherActionNoop
+			onError(err)
+			return ext.DispatcherActionEndGroups
 		},
 		MaxRoutines: ext.DefaultMaxRoutines,
 	})
 
 	guardNonAnime := func(fn func(*gotgbot.Bot, *ext.Context) error) func(*gotgbot.Bot, *ext.Context) error {
 		return func(b *gotgbot.Bot, ctx *ext.Context) error {
-			if isAnimeChat(b, ctx) {
+			if isAnimeChat(b, ctx, destination) {
 				return ext.EndGroups
 			}
 			return fn(b, ctx)
@@ -331,7 +120,7 @@ func buildDispatcher(settings *config.Settings, db *database.Database, store *fs
 		if msg == nil {
 			return nil
 		}
-		if isAnimeChat(b, ctx) {
+		if isAnimeChat(b, ctx, destination) {
 			return nil
 		}
 		isCommand := strings.HasPrefix(msg.Text, "/")
@@ -343,7 +132,7 @@ func buildDispatcher(settings *config.Settings, db *database.Database, store *fs
 
 		if msg.From != nil && services.IsOwner(msg.From.Id, settings) {
 			defer store.LockOwner(msg.From.Id)()
-			if running, _ := store.GetData(msg.Chat.Id, msg.From.Id)["generation_running"].(bool); running && cmd != "start" {
+			if running, _ := store.GetData(msg.Chat.Id, msg.From.Id)["generation_running"].(bool); running && cmd != "start" && cmd != "cancel" {
 				if cmd != "" {
 					_, _ = b.SendMessage(msg.Chat.Id, "Anime link generation is still running.", nil)
 				}
@@ -360,6 +149,14 @@ func buildDispatcher(settings *config.Settings, db *database.Database, store *fs
 		if cmd == "cancel" {
 			if !services.IsOwner(msg.From.Id, settings) {
 				return bothandlers.CancelFallback(b, ctx)
+			}
+			if store.GetState(msg.Chat.Id, msg.From.Id) == bothandlers.StateAnimeGenerating {
+				if err := bothandlers.CancelGeneration(services.RequestContext(b), db.DB, b.Id, msg.From.Id, store); err != nil {
+					return err
+				}
+				store.Clear(msg.Chat.Id, msg.From.Id)
+				_, err := b.SendMessage(msg.Chat.Id, "Anime link creation cancelled.", nil)
+				return err
 			}
 			if bothandlers.HandleFileCancel(b, ctx, store) {
 				return nil
@@ -378,6 +175,12 @@ func buildDispatcher(settings *config.Settings, db *database.Database, store *fs
 			}
 			if bothandlers.HandleShortenerCancel(b, ctx, store) {
 				return nil
+			}
+			if ok, err := bothandlers.CancelBroadcast(services.RequestContext(b), db.DB, msg.From.Id); err != nil {
+				return err
+			} else if ok {
+				_, err = b.SendMessage(msg.Chat.Id, "Broadcast cancelled.", nil)
+				return err
 			}
 			return bothandlers.CancelFallback(b, ctx)
 		}
@@ -475,110 +278,4 @@ func buildDispatcher(settings *config.Settings, db *database.Database, store *fs
 	}), 2)
 
 	return dispatcher
-}
-
-func main() {
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-		Level: parseLogLevel(os.Getenv("LOG_LEVEL")),
-	})))
-
-	healthSrv := startHealthServer()
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	defer func() {
-		serviceReady.Store(false)
-		pollingReady.Store(false)
-		databaseReady.Store(false)
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = healthSrv.Shutdown(shutdownCtx)
-	}()
-
-	settings, err := config.GetSettings()
-	if err != nil {
-		slog.Error("Configuration error", "err", err)
-		os.Exit(1)
-	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-		Level: parseLogLevel(settings.LogLevel),
-	})))
-	slog.Info("Starting bot")
-
-	client := services.NewNoPreviewBotClient()
-	client.OnPollResult = func(ok bool) { pollFailed.Store(!ok) }
-	// RunPollingWithLease validates getMe after loading the durable retry deadline.
-	bot, err := gotgbot.NewBot(settings.BotToken, &gotgbot.BotOpts{BotClient: client, DisableTokenCheck: true})
-	if err != nil {
-		slog.Error("Failed to initialize Telegram bot", "err", err)
-		os.Exit(1)
-	}
-
-	db := database.NewDatabase(settings, true, false)
-	if err := connectDatabaseWithRetry(ctx, db, 5*time.Second, 60*time.Second); err != nil {
-		slog.Error("Stopped before MongoDB became ready", "err", err)
-		return
-	}
-	databaseReady.Store(true)
-	slog.Info("MongoDB is ready; starting polling initialization", "bot_id", bot.Id)
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = db.Close(closeCtx)
-	}()
-
-	var wg sync.WaitGroup
-	startWorkers := func() {
-		workers := []struct {
-			name string
-			fn   func(context.Context) error
-		}{
-			{
-				name: "delivery-task-worker",
-				fn:   func(c context.Context) error { return services.RunTaskWorker(c, bot, db.DB) },
-			},
-			{
-				name: "broadcast-worker",
-				fn:   func(c context.Context) error { return bothandlers.RunBroadcastWorker(c, bot, db.DB) },
-			},
-			{
-				name: "daily-database-cleanup-worker",
-				fn:   func(c context.Context) error { return runDailyDatabaseCleanupWorker(c, db.DB, bot) },
-			},
-		}
-		for _, w := range workers {
-			wg.Add(1)
-			go func(name string, fn func(context.Context) error) {
-				defer wg.Done()
-				superviseWorker(ctx, name, 5*time.Second, fn)
-			}(w.name, w.fn)
-		}
-	}
-
-	{
-		store := fsm.NewMemoryStorage()
-		dispatcher := buildDispatcher(settings, db, store)
-		updater := ext.NewUpdater(dispatcher, nil)
-		allowedUpdates := []string{"message", "callback_query", "chat_join_request", "chat_member"}
-		if err := services.RunPollingWithLease(ctx, updater, bot, db.DB, allowedUpdates, func() {
-			slog.Info("Loading anime links channel configuration", "bot_id", bot.Id)
-			if _, err := bothandlers.LoadAnimeLinksChannel(ctx, db.DB, bot.Id); err != nil {
-				slog.Warn("Could not load anime links channel", "err", err)
-			}
-			startWorkers()
-			pollingReady.Store(true)
-			serviceReady.Store(databaseReady.Load() && pollingReady.Load())
-			slog.Info("Bot polling is ready")
-			wg.Add(1)
-			go func() { defer wg.Done(); services.ConfigureBotCommands(ctx, bot, settings, db.DB) }()
-		}, func() { serviceReady.Store(false); pollingReady.Store(false); stop() }); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("Polling exited with error", "err", err)
-		}
-		pollingReady.Store(false)
-		serviceReady.Store(false)
-		stop()
-	}
-
-	wg.Wait()
 }

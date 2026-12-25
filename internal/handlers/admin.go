@@ -42,7 +42,7 @@ func HandleBanUser(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings, 
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -74,7 +74,7 @@ func HandleUnbanUser(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -109,11 +109,11 @@ func HandleAddMod(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings, d
 		_, _ = b.SendMessage(msg.Chat.Id, "<i>The owner is not stored as a moderator.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
 		return nil
 	}
-	if services.IsBanned(uid) {
+	if database.Blocked(services.RequestContext(b), db.DB, uid) {
 		_, _ = b.SendMessage(msg.Chat.Id, "<i>Unban this user before adding them as a moderator.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	var existing bson.M
 	if db.DB.Collection("moderators").FindOne(bg, bson.M{"user_id": uid}).Decode(&existing) == nil {
 		_, _ = b.SendMessage(msg.Chat.Id, "<i>This user is already a moderator.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
@@ -160,7 +160,7 @@ func HandleDelMod(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings, d
 		_, _ = b.SendMessage(msg.Chat.Id, "<i>Usage: /del_mod <code>TELEGRAM_USER_ID</code></i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
 		return nil
 	}
-	res, err := db.DB.Collection("moderators").DeleteOne(context.Background(), bson.M{"user_id": uid})
+	res, err := db.DB.Collection("moderators").DeleteOne(services.RequestContext(b), bson.M{"user_id": uid})
 	if err != nil {
 		return err
 	}
@@ -188,7 +188,7 @@ func HandleStatsCommand(b *gotgbot.Bot, ctx *ext.Context, settings *config.Setti
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -204,7 +204,7 @@ func HandleStatsCallback(b *gotgbot.Bot, ctx *ext.Context, settings *config.Sett
 	if q == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(q.From.Id, settings) {
 		_, _ = q.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Not authorized.", ShowAlert: true})
 		return nil
@@ -218,7 +218,7 @@ func exportDatabaseCollections(b *gotgbot.Bot, msg *gotgbot.Message, settings *c
 		return nil
 	}
 	const maxBytes = 25_000_000
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	exportedAt := time.Now().UTC().Format(time.RFC3339Nano)
 
 	type exportPart struct {
@@ -297,6 +297,9 @@ func exportDatabaseCollections(b *gotgbot.Bot, msg *gotgbot.Message, settings *c
 	}
 
 	for _, collName := range collectionNames {
+		if strings.HasPrefix(collName, "wh_") {
+			continue
+		}
 		cur, err := db.DB.Collection(collName).Find(bg, bson.M{})
 		if err != nil {
 			_, _ = b.SendMessage(msg.Chat.Id, "<i>Database export failed. Please check the bot logs and try again.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})

@@ -17,7 +17,7 @@ func TestPythonParityUserStorageConstantsAndLegacyIDFormats(t *testing.T) {
 	}
 	cases := []struct {
 		value any
-		want []string
+		want  []string
 	}{
 		{"12,34,56", []string{"12", "34", "56"}},
 		{bson.A{int32(12), "34"}, []string{"12", "34"}},

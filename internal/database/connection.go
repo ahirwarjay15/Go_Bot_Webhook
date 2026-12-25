@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"go.mongodb.org/mongo-driver/v2/event"
 	"log/slog"
 	"time"
 
@@ -74,6 +75,7 @@ func CleanupCompletedTransients(ctx context.Context, db *mongo.Database) (map[st
 }
 
 type Database struct {
+	Monitor                *event.CommandMonitor
 	Settings               *config.Settings
 	InitializeSchema       bool
 	RecoverInterruptedJobs bool
@@ -92,12 +94,16 @@ func NewDatabase(settings *config.Settings, initializeSchema, recoverInterrupted
 func (d *Database) Connect(ctx context.Context) error {
 	clientOpts := options.Client().
 		ApplyURI(d.Settings.MongoDBURI).
-		SetAppName("File-Bot").
-		SetServerSelectionTimeout(8 * time.Second).
-		SetConnectTimeout(8 * time.Second).
+		SetAppName("File-Bot-Webhook").
+		SetMaxPoolSize(6).SetMinPoolSize(0).SetMaxConnecting(2).SetMaxConnIdleTime(60 * time.Second).SetTimeout(5 * time.Second).
+		SetServerSelectionTimeout(4 * time.Second).
+		SetConnectTimeout(4 * time.Second).
 		SetRetryWrites(true).
 		SetBSONOptions(&options.BSONOptions{DefaultDocumentM: true})
 
+	if d.Monitor != nil {
+		clientOpts.SetMonitor(d.Monitor)
+	}
 	client, err := mongo.Connect(clientOpts)
 	if err != nil {
 		return err
@@ -106,7 +112,7 @@ func (d *Database) Connect(ctx context.Context) error {
 
 	cleanupOnFail := func(cause error) error {
 		_ = d.Close(context.Background())
-		slog.Error("MongoDB startup check failed", "err", cause)
+		slog.Error("MongoDB startup check failed")
 		return cause
 	}
 

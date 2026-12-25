@@ -35,12 +35,6 @@ func batchSessionToken() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func scheduleBatchSessionExpiry(store *fsm.MemoryStorage, chatID, userID int64, token string) {
-	time.AfterFunc(BatchSessionTimeout, func() {
-		store.ExpireBatch(chatID, userID, token, BatchSessionTimeout)
-	})
-}
-
 func touchBatchSession(b *gotgbot.Bot, msg *gotgbot.Message, store *fsm.MemoryStorage) bool {
 	data := store.GetData(msg.Chat.Id, msg.From.Id)
 	token, _ := data["session_token"].(string)
@@ -51,7 +45,6 @@ func touchBatchSession(b *gotgbot.Bot, msg *gotgbot.Message, store *fsm.MemorySt
 		return false
 	}
 	store.UpdateData(msg.Chat.Id, msg.From.Id, map[string]any{"last_activity_at": time.Now()})
-	scheduleBatchSessionExpiry(store, msg.Chat.Id, msg.From.Id, token)
 	return true
 }
 
@@ -154,7 +147,6 @@ func HandleBatchCommand(b *gotgbot.Bot, ctx *ext.Context, settings *config.Setti
 		"last_activity_at":  time.Now(),
 		"prompt_message_id": prompt.MessageId,
 	})
-	scheduleBatchSessionExpiry(store, msg.Chat.Id, msg.From.Id, tok)
 
 	if oldPromptMid, ok := database.ToInt64(oldData["prompt_message_id"]); ok && oldPromptMid != prompt.MessageId {
 		safeDeleteMessage(b, msg.Chat.Id, oldPromptMid)
@@ -201,7 +193,7 @@ func HandleBatchInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.Setting
 		return false
 	}
 
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if st == StateBatchWaitingFirst {
 		firstChatID, firstID, ok := parseBatchMessageRef(bg, b, msg, settings.SourceChannelID)
 		if !ok {
@@ -307,7 +299,7 @@ func HandleBatchInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.Setting
 		return true
 	}
 	keyStr, _ := batchDoc["key"].(string)
-	tok, err := database.BuildDeeplinkToken(keyStr)
+	tok, err := database.RecordToken(batchDoc, keyStr)
 	if err != nil {
 		_, _ = db.DB.Collection("files").DeleteOne(bg, bson.M{"key": keyStr})
 		_, _ = b.SendMessage(msg.Chat.Id, "<i>Batch link generation failed. Check that the message links are valid and that the bot is a member of the source channel.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})

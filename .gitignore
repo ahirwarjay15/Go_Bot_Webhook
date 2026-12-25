@@ -2,7 +2,7 @@
 .env.*
 !.env.example
 bin/
-bot
+/bot
 *.exe
 *.out
 coverage.txt

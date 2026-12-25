@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"fmt"
 	"html"
 	"math"
@@ -60,7 +59,7 @@ func HandleSettingsCallback(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 	if q == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(q.From.Id, settings) {
 		_, _ = q.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Not authorized.", ShowAlert: true})
 		return nil
@@ -626,8 +625,12 @@ func HandleSettingsCallback(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 		var cfg bson.M
 		_ = db.DB.Collection("settings").FindOne(bg, bson.M{"key": "start_message"}).Decode(&cfg)
 		enabled := true
-		if v, ok := cfg["enabled"].(bool); ok { enabled = v }
-		if err := PatchSetting(bg, db.DB, "start_message", bson.M{"enabled": !enabled}, bson.M{"text": DefaultSettingsStartText}); err != nil { return err }
+		if v, ok := cfg["enabled"].(bool); ok {
+			enabled = v
+		}
+		if err := PatchSetting(bg, db.DB, "start_message", bson.M{"enabled": !enabled}, bson.M{"text": DefaultSettingsStartText}); err != nil {
+			return err
+		}
 		RenderStart(bg, b, q, db.DB)
 
 	case action == "start_text":

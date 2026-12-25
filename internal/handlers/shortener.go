@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"fmt"
 	"html"
 	"log/slog"
@@ -52,7 +51,7 @@ func shortenAndReply(b *gotgbot.Bot, msg *gotgbot.Message, settings *config.Sett
 	if msg == nil || msg.From == nil {
 		return false
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return false
 	}
@@ -82,7 +81,7 @@ func HandleShortenerCommand(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -163,7 +162,7 @@ func HandleShortenerURLInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.
 		return true
 	}
 	var cfg bson.M
-	if err := db.DB.Collection("settings").FindOne(context.Background(), bson.M{"key": "shortener", "enabled": true}).Decode(&cfg); err != nil {
+	if err := db.DB.Collection("settings").FindOne(services.RequestContext(b), bson.M{"key": "shortener", "enabled": true}).Decode(&cfg); err != nil {
 		_, _ = b.SendMessage(msg.Chat.Id, "Shortener configuration is unavailable.", nil)
 		return true
 	}

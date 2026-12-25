@@ -11,7 +11,9 @@ func TestCanonicalOwnerCommands(t *testing.T) {
 			t.Fatal("old spelling appeared in menu", cmd.Command)
 		}
 	}
-	for old, want := range map[string]string{"setafterdelete":"set_after_delete", "setafterdeletetime":"set_auto_delete_time", "exportfiles":"export_files", "pbroadcast":"pin_broadcast"} {
-		if CanonicalCommand(old) != want { t.Fatal(old) }
+	for old, want := range map[string]string{"setafterdelete": "set_after_delete", "setafterdeletetime": "set_auto_delete_time", "exportfiles": "export_files", "pbroadcast": "pin_broadcast"} {
+		if CanonicalCommand(old) != want {
+			t.Fatal(old)
+		}
 	}
 }

@@ -13,7 +13,7 @@ import (
 )
 
 func TestPythonParityCancelCommandReachesActiveWorkflowBeforeCatchAll(t *testing.T) {
-	source, err := os.ReadFile("main.go")
+	source, err := os.ReadFile("../../internal/webhook/router.go")
 	if err != nil {
 		t.Fatalf("read dispatcher source: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestPythonParityWorkerSupervisorContainsWorkerPanic(t *testing.T) {
 }
 
 func TestPythonParityInvalidPostRunsAfterActiveMessageHandlers(t *testing.T) {
-	source, err := os.ReadFile("main.go")
+	source, err := os.ReadFile("../../internal/webhook/router.go")
 	if err != nil {
 		t.Fatalf("read dispatcher source: %v", err)
 	}

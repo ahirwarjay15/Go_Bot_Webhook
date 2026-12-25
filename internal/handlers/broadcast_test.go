@@ -76,7 +76,6 @@ func TestPythonParityBroadcastConfirmationHasOnlyConfirmAndCancel(t *testing.T) 
 	}
 }
 
-
 func TestPythonParityBroadcastFailedRetryIsIsolatedFromSuccessfulAndBlockedRecipients(t *testing.T) {
 	id := bson.NewObjectID()
 	markup := retryFailedBroadcastKeyboard(id)

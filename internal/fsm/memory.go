@@ -1,6 +1,8 @@
 package fsm
 
 import (
+	"bytes"
+	"encoding/gob"
 	"maps"
 	"sync"
 	"time"
@@ -119,4 +121,41 @@ func (m *MemoryStorage) LockOwner(userID int64) func() {
 	lock := &m.sessions[uint64(userID)%uint64(len(m.sessions))]
 	lock.Lock()
 	return lock.Unlock
+}
+
+// Snapshot retains the concrete types consumed by legacy handlers. The map
+// lives only for one dispatch. MongoDB stores a versioned snapshot per actor.
+type snapshot struct {
+	Key   Key
+	State string
+	Data  map[string]any
+}
+
+func (m *MemoryStorage) Snapshot() ([]byte, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.store) == 0 {
+		return nil, nil
+	}
+	var rows []snapshot
+	for k, v := range m.store {
+		rows = append(rows, snapshot{k, v.state, v.data})
+	}
+	var b bytes.Buffer
+	err := gob.NewEncoder(&b).Encode(rows)
+	return b.Bytes(), err
+}
+func Restore(data []byte) (*MemoryStorage, error) {
+	m := NewMemoryStorage()
+	if len(data) == 0 {
+		return m, nil
+	}
+	var rows []snapshot
+	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&rows); err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		m.store[r.Key] = &entry{state: r.State, data: r.Data}
+	}
+	return m, nil
 }

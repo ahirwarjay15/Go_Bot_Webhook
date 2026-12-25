@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"fmt"
 	"html"
 	"log/slog"
@@ -189,7 +188,7 @@ func HandleInvalidPost(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settin
 	if !allowSlash && strings.HasPrefix(msg.Text, "/") {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	repo := database.NewFileRepository(db.DB)
 	ok, err := repo.SaveUser(bg, msg.From)
 	if err != nil || !ok {
@@ -261,7 +260,7 @@ func HandleInvalidAbout(b *gotgbot.Bot, ctx *ext.Context, db *database.Database)
 		return nil
 	}
 	_, _ = q.Answer(b, nil)
-	if q.Message == nil || services.IsBanned(q.From.Id) {
+	if q.Message == nil || database.Blocked(services.RequestContext(b), db.DB, q.From.Id) {
 		return nil
 	}
 	msg := MaybeInaccessibleToMessage(q.Message)
@@ -269,7 +268,7 @@ func HandleInvalidAbout(b *gotgbot.Bot, ctx *ext.Context, db *database.Database)
 		return nil
 	}
 	var cfg bson.M
-	_ = db.DB.Collection("settings").FindOne(context.Background(), bson.M{"key": "invalid_post"}).Decode(&cfg)
+	_ = db.DB.Collection("settings").FindOne(services.RequestContext(b), bson.M{"key": "invalid_post"}).Decode(&cfg)
 	if aboutEnabled, _ := cfg["about_enabled"].(bool); !aboutEnabled {
 		return nil
 	}
@@ -285,14 +284,14 @@ func HandleInvalidAboutBack(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 		return nil
 	}
 	_, _ = q.Answer(b, nil)
-	if q.Message == nil || services.IsBanned(q.From.Id) {
+	if q.Message == nil || database.Blocked(services.RequestContext(b), db.DB, q.From.Id) {
 		return nil
 	}
 	msg := MaybeInaccessibleToMessage(q.Message)
 	if msg == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if services.IsOwner(q.From.Id, settings) {
 		return nil
 	}

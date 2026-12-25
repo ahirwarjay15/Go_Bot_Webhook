@@ -52,7 +52,7 @@ func HandleButtonSettingsReplyKeyboard(b *gotgbot.Bot, ctx *ext.Context, setting
 	if store.GetState(msg.Chat.Id, msg.From.Id) != "" {
 		return false
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return false
 	}
@@ -184,7 +184,7 @@ func HandleSettingsInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.Sett
 		return false
 	}
 
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(userID, settings) {
 		return true
 	}
@@ -1117,7 +1117,7 @@ func HandleSettingsInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.Sett
 			TrackedAnswer(b, store, chatID, userID, "Owner is not stored as a moderator.", "", nil)
 			return true
 		}
-		if services.IsBanned(uid) {
+		if database.Blocked(services.RequestContext(b), db.DB, uid) {
 			TrackedAnswer(b, store, chatID, userID, "Unban this user before adding them as a moderator.", "", nil)
 			ClearStatePreservingPrompts(store, chatID, userID)
 			return true
@@ -1178,7 +1178,7 @@ func HandleSetStart(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings,
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1201,7 +1201,7 @@ func HandleSetStartText(b *gotgbot.Bot, ctx *ext.Context, settings *config.Setti
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1223,7 +1223,7 @@ func HandleSetInvalid(b *gotgbot.Bot, ctx *ext.Context, settings *config.Setting
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1246,7 +1246,7 @@ func HandleSetInvalidText(b *gotgbot.Bot, ctx *ext.Context, settings *config.Set
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1268,7 +1268,7 @@ func HandleSetAutoDelete(b *gotgbot.Bot, ctx *ext.Context, settings *config.Sett
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1291,7 +1291,7 @@ func HandleSetAutoDeleteMin(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1326,7 +1326,7 @@ func HandleSetNotice(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1348,7 +1348,7 @@ func HandleSetAfterDelete(b *gotgbot.Bot, ctx *ext.Context, settings *config.Set
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1371,7 +1371,7 @@ func HandleSetAfterDeleteText(b *gotgbot.Bot, ctx *ext.Context, settings *config
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1393,7 +1393,7 @@ func HandleSetAfterDeleteButton(b *gotgbot.Bot, ctx *ext.Context, settings *conf
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
@@ -1419,7 +1419,7 @@ func HandleSetShortener(b *gotgbot.Bot, ctx *ext.Context, settings *config.Setti
 	if msg == nil || msg.From == nil {
 		return nil
 	}
-	bg := context.Background()
+	bg := services.RequestContext(b)
 	if msg.Chat.Type != "private" || !services.IsOwner(msg.From.Id, settings) {
 		return nil
 	}
