@@ -66,7 +66,7 @@ func TestQStashPublishWire(t *testing.T) {
 	status := 200
 	q := QStash{Destination: "https://fixture.invalid/api/task", Token: "dummy"}
 	q.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
-		if r.Method != "POST" || r.URL.Path != "/v2/publish/"+q.Destination || r.Header.Get("Authorization") != "Bearer dummy" || r.Header.Get("Upstash-Not-Before") != "101" || r.Header.Get("Upstash-Retries") != "3" {
+		if r.Method != "POST" || r.URL.Path != "/v2/publish/"+q.Destination || r.Header.Get("Authorization") != "Bearer dummy" || r.Header.Get("Upstash-Not-Before") != "101" || r.Header.Get("Upstash-Retries") != "3" || r.Header.Get("Upstash-Retry-Delay") != "95000" {
 			t.Fatal("publication headers")
 		}
 		current := r.Header.Get("Upstash-Deduplication-Id")

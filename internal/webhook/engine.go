@@ -95,11 +95,11 @@ func (a *App) publish(ctx context.Context, e Event) error {
 	_, saveErr := a.events().UpdateOne(ctx, filter, bson.M{"$set": fields, "$inc": bson.M{"publications": 1}})
 	return errors.Join(err, saveErr)
 }
-func (a *App) run(ctx context.Context, id string, gen int64, inline bool) error {
+func (a *App) run(ctx context.Context, id string, gen int64, inline bool) (err error) {
 	now := a.Now().UTC()
 	key := bson.M{"_id": id, "generation": gen, "active": true}
 	var event Event
-	err := a.events().FindOne(ctx, key).Decode(&event)
+	err = a.events().FindOne(ctx, key).Decode(&event)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return nil
 	}
@@ -121,6 +121,14 @@ func (a *App) run(ctx context.Context, id string, gen int64, inline bool) error 
 	if err != nil {
 		return err
 	}
+	// A failed invocation must not make its next delivery acknowledge an
+	// abandoned live lease. Only release our own claim, after all synchronous
+	// operations and session-release defers have returned.
+	defer func() {
+		if err != nil {
+			a.releaseFailedClaim(ctx, event)
+		}
+	}()
 	t := &attempt{App: a, ev: event, ctx: services.WithScope(database.WithOrigin(ctx, id), id), seen: map[string]int{}, budget: time.Now().Add(32 * time.Second)}
 	if event.Due.After(now) {
 		return t.retry(event.Due, "early")
@@ -196,6 +204,15 @@ func (a *App) run(ctx context.Context, id string, gen int64, inline bool) error 
 		return t.retry(now.Add(time.Minute), "error")
 	}
 	return t.finish("completed")
+}
+func (a *App) releaseFailedClaim(ctx context.Context, ev Event) {
+	receipt, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	filter := bson.M{"_id": ev.ID, "generation": ev.Generation, "owner": ev.Owner, "status": "processing", "active": true}
+	_, err := a.events().UpdateOne(receipt, filter, bson.M{"$min": bson.M{"next": a.Now().UTC()}})
+	if err != nil {
+		slog.Warn("Failed claim release needs lease recovery")
+	}
 }
 func (t *attempt) sessionKey() bson.M {
 	return bson.M{"_id": t.ev.Actor, "version": t.sess.Version, "owner": t.ev.Owner}

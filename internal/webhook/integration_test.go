@@ -536,3 +536,42 @@ func TestInterruptedDeleteAndFreshClient(t *testing.T) {
 	}
 	assertCount(t, b, "wh_effects", bson.M{"state": "confirmed"}, 1)
 }
+
+func TestFailedClaimReleasedForImmediateRetry(t *testing.T) {
+	a, f := setup(t)
+	ctx := t.Context()
+	// Reject session ownership writes so that run fails after claiming an
+	// update but before dispatch. The real webhook retry must recover it.
+	command := bson.D{{Key: "collMod", Value: "wh_sessions"}, {Key: "validator", Value: bson.M{"owner": bson.M{"$exists": false}}}}
+	if err := a.DB.RunCommand(ctx, command).Err(); err != nil {
+		t.Fatal(err)
+	}
+	raw := fixtureMessage(77, "/file")
+	if code := request(a, "telegram", "POST", raw, a.Secret); code != 503 {
+		t.Fatal("expected failed claim", code)
+	}
+	assertCount(t, a, "wh_events", bson.M{"status": "processing", "next": bson.M{"$lte": f.now}}, 1)
+	if err := a.DB.RunCommand(ctx, bson.D{{Key: "collMod", Value: "wh_sessions"}, {Key: "validator", Value: bson.M{}}}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	update(t, cold(a), 77, "/file")
+	assertCount(t, a, "wh_events", bson.M{"status": "completed"}, 1)
+	if f.calls["sendMessage"] != 1 {
+		t.Fatal(f.calls)
+	}
+}
+
+func TestFailedClaimCannotReleaseNewOwner(t *testing.T) {
+	a, f := setup(t)
+	ctx := t.Context()
+	e, err := a.insert(ctx, Event{ID: "reassigned", Kind: "update", Due: f.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Owner = "old"
+	if _, err := a.events().UpdateByID(ctx, e.ID, bson.M{"$set": bson.M{"owner": "new", "status": "processing", "next": f.now.Add(lease)}}); err != nil {
+		t.Fatal(err)
+	}
+	a.releaseFailedClaim(ctx, e)
+	assertCount(t, a, "wh_events", bson.M{"_id": e.ID, "owner": "new", "next": f.now.Add(lease)}, 1)
+}

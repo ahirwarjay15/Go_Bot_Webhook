@@ -45,6 +45,9 @@ func (q QStash) Publish(ctx context.Context, t Ticket, at time.Time) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Upstash-Not-Before", strconv.FormatInt(at.Add(time.Second-1).Unix(), 10))
 	req.Header.Set("Upstash-Retries", "3")
+	// A terminated invocation cannot release its claim. Give the durable
+	// claim time to expire before QStash redelivers that same ticket.
+	req.Header.Set("Upstash-Retry-Delay", strconv.FormatInt((lease+5*time.Second).Milliseconds(), 10))
 	req.Header.Set("Upstash-Timeout", "55s")
 	req.Header.Set("Upstash-Deduplication-Id", fmt.Sprintf("%x", sha256.Sum256(data)))
 	res, err := q.Client.Do(req)
