@@ -57,7 +57,7 @@ func HandleBanUser(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings, 
 		_, _ = b.SendMessage(msg.Chat.Id, "<i>Owners and moderators cannot be banned.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
 		return nil
 	}
-	changed, err := database.SetUserBanned(bg, db.DB, uid, true)
+	changed, err := database.BanRegularUser(bg, db.DB, uid)
 	if err != nil {
 		return err
 	}

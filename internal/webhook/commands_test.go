@@ -211,7 +211,7 @@ func TestModeratorRace(t *testing.T) {
 	}
 	wg.Wait()
 	assertCount(t, a, "moderators", bson.M{}, 3)
-	if _, err := database.SetUserBanned(t.Context(), a.DB, 1, true); err == nil {
+	if _, err := database.BanRegularUser(t.Context(), a.DB, 1); err == nil {
 		t.Fatal("moderator ban")
 	}
 }

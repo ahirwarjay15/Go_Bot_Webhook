@@ -236,10 +236,18 @@ func RegisterActiveUser(ctx context.Context, db *mongo.Database, userID int64) (
 
 // SetUserBanned atomically moves an ID between active and banned buckets.
 func SetUserBanned(ctx context.Context, db *mongo.Database, userID int64, banned bool) (bool, error) {
+	return setUserBanned(ctx, db, userID, banned, false)
+}
+
+// BanRegularUser applies the command's role restriction in the write transaction.
+// SetUserBanned remains available to restore pre-existing storage states.
+func BanRegularUser(ctx context.Context, db *mongo.Database, userID int64) (bool, error) {
+	return setUserBanned(ctx, db, userID, true, true)
+}
+func setUserBanned(ctx context.Context, db *mongo.Database, userID int64, banned, protectModerators bool) (bool, error) {
 	mu := userLock(userID)
 	mu.Lock()
 	defer mu.Unlock()
-
 	token := strconv.FormatInt(userID, 10)
 	pattern := idPattern(userID)
 
@@ -251,7 +259,7 @@ func SetUserBanned(ctx context.Context, db *mongo.Database, userID int64, banned
 
 	changed := false
 	_, err = session.WithTransaction(ctx, func(sessCtx context.Context) (any, error) {
-		if banned {
+		if protectModerators {
 			// A concurrent promotion writes this transaction's ban document,
 			// forcing a retry before either role can become inconsistent.
 			e := db.Collection("moderators").FindOne(sessCtx, bson.M{"user_id": userID}).Err()
@@ -261,6 +269,8 @@ func SetUserBanned(ctx context.Context, db *mongo.Database, userID int64, banned
 			if e != mongo.ErrNoDocuments {
 				return nil, e
 			}
+		}
+		if banned {
 			if blocked, err := Banned(sessCtx, db, userID); err != nil {
 				return nil, err
 			} else if blocked {
