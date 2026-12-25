@@ -73,6 +73,16 @@ func (t *attempt) call(ctx context.Context, method string, p map[string]any, sen
 			case "rejected":
 				return nil, &gotgbot.TelegramError{Method: method, Code: old.Code, Description: "previous rejection"}
 			case "sending", "ambiguous":
+				// An interrupted delete can safely be repeated against exactly
+				// the same IDs. A send has no equivalent idempotency guarantee.
+				if method == "deleteMessage" || method == "deleteMessages" {
+					r, e := coll.UpdateOne(t.ctx, bson.M{"_id": key, "state": old.State}, bson.M{"$set": bson.M{"state": "retry"}})
+					t.check(e)
+					if r.MatchedCount != 1 {
+						t.abort(lost)
+					}
+					break
+				}
 				if t.ev.Kind == "broadcast" && (method == "copyMessage" || method == "pinChatMessage") {
 					return nil, ambiguous
 				}

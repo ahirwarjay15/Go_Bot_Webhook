@@ -16,8 +16,8 @@ func WithDeliveryBlink(ctx context.Context) context.Context {
 }
 
 // The delivery service calls this immediately before the first copyMessage,
-// after all required settings and task preparation. No DB work occurs between
-// the delete acknowledgement and the first actual file request.
+// after all required settings and task preparation. Only the shared journal and
+// FloodWait gate remain on the path to the first copy.
 func sendDeliveryBlink(ctx context.Context, bot *gotgbot.Bot, userID int64, text string) {
 	if strings.TrimSpace(text) == "" {
 		return

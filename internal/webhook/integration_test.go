@@ -364,6 +364,7 @@ func TestIdleAndLatency(t *testing.T) {
 	var commands atomic.Int64
 	cfg := *a.Config
 	d := database.NewDatabase(&cfg, true, false)
+	d.SchemaReady = a.schemaReady
 	d.Monitor = &event.CommandMonitor{Started: func(_ context.Context, _ *event.CommandStartedEvent) { commands.Add(1) }}
 	ctx := t.Context()
 	startTime := time.Now()
@@ -468,4 +469,47 @@ func TestToggleCheckpoint(t *testing.T) {
 		}
 	}
 	assertCount(t, a, "settings", bson.M{"enabled": true}, 1)
+}
+
+func TestInterruptedDeleteAndFreshClient(t *testing.T) {
+	a, f := setup(t)
+	b := cold(a)
+	b.DB = nil
+	if err := b.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer b.DB.Client().Disconnect(context.Background())
+	c := cold(a)
+	c.ID++
+	c.DB = nil
+	if c.Connect(t.Context()) == nil {
+		t.Fatal("second bot obtained database")
+	}
+	assertCount(t, a, "wh_meta", bson.M{"ready": true, "bot": a.ID}, 1)
+	ctx := t.Context()
+	params := map[string]any{"chat_id": 42, "message_id": 1}
+	attemptFor := func(app *App) *attempt {
+		return &attempt{App: app, ctx: ctx, ev: Event{ID: "deletion"}, seen: map[string]int{}, budget: time.Now().Add(time.Second)}
+	}
+	t1 := attemptFor(a)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("no interruption")
+			}
+		}()
+		t1.call(ctx, "deleteMessage", params, func() (json.RawMessage, error) { panic("evicted") })
+	}()
+	assertCount(t, b, "wh_effects", bson.M{"state": "sending"}, 1)
+	calls := 0
+	for _, app := range []*App{b, a} {
+		_, err := attemptFor(app).call(ctx, "deleteMessage", params, func() (json.RawMessage, error) { calls++; return json.RawMessage("true"), nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 || len(f.queue) > 0 {
+		t.Fatal("unexpected calls", calls)
+	}
+	assertCount(t, b, "wh_effects", bson.M{"state": "confirmed"}, 1)
 }

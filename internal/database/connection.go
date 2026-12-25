@@ -75,6 +75,9 @@ func CleanupCompletedTransients(ctx context.Context, db *mongo.Database) (map[st
 }
 
 type Database struct {
+	// SchemaReady checks the identity and migration marker before any legacy
+	// collection is opened. A completed revision avoids repeat DDL on cold starts.
+	SchemaReady            func(context.Context, *mongo.Database) (bool, error)
 	Monitor                *event.CommandMonitor
 	Settings               *config.Settings
 	InitializeSchema       bool
@@ -121,6 +124,15 @@ func (d *Database) Connect(ctx context.Context) error {
 	}
 	d.DB = d.Client.Database(d.Settings.MongoDBDBName)
 
+	if d.SchemaReady != nil {
+		ready, err := d.SchemaReady(ctx, d.DB)
+		if err != nil {
+			return cleanupOnFail(err)
+		}
+		if ready {
+			return nil
+		}
+	}
 	if err := initializeUserStorage(ctx, d.DB); err != nil {
 		return cleanupOnFail(err)
 	}

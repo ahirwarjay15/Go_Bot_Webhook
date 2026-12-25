@@ -94,6 +94,7 @@ func (a *App) Connect(ctx context.Context) error {
 		return nil
 	}
 	d := database.NewDatabase(a.Config, true, false)
+	d.SchemaReady = a.schemaReady
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	if err := d.Connect(ctx); err != nil {
@@ -106,9 +107,15 @@ func (a *App) Connect(ctx context.Context) error {
 	a.DB = d.DB
 	return nil
 }
+func (a *App) schemaReady(ctx context.Context, db *mongo.Database) (bool, error) {
+	var binding struct{ Ready bool }
+	err := db.Collection("wh_meta").FindOneAndUpdate(ctx, bson.M{"_id": "binding", "bot": a.ID, "schema": 1, "epoch": a.Epoch},
+		bson.M{"$setOnInsert": bson.M{"enabled": true}}, options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)).Decode(&binding)
+	return binding.Ready, err
+}
 func (a *App) schema(ctx context.Context, db *mongo.Database) error {
-	_, err := db.Collection("wh_meta").UpdateOne(ctx, bson.M{"_id": "binding", "bot": a.ID, "schema": 1}, bson.M{"$setOnInsert": bson.M{"epoch": a.Epoch, "enabled": true}}, options.UpdateOne().SetUpsert(true))
-	if err != nil {
+	ready, err := a.schemaReady(ctx, db)
+	if err != nil || ready {
 		return err
 	}
 	indexes := map[string][][]string{
@@ -136,7 +143,11 @@ func (a *App) schema(ctx context.Context, db *mongo.Database) error {
 			return err
 		}
 	}
-	return nil
+	r, err := db.Collection("wh_meta").UpdateOne(ctx, bson.M{"_id": "binding", "bot": a.ID, "schema": 1, "epoch": a.Epoch}, bson.M{"$set": bson.M{"ready": true}})
+	if err == nil && r.MatchedCount != 1 {
+		return errors.New("binding changed during initialization")
+	}
+	return err
 }
 func (a *App) enabled(ctx context.Context) error {
 	return a.DB.Collection("wh_meta").FindOne(ctx, bson.M{"_id": "binding", "bot": a.ID, "enabled": true, "epoch": a.Epoch, "schema": 1}).Err()

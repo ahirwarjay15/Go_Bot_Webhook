@@ -50,7 +50,7 @@ func (a *App) link(ctx context.Context, c *mongo.Collection, filter bson.M, fiel
 }
 func (a *App) bridge(ctx context.Context, n int) error {
 	tasks := a.DB.Collection("tasks")
-	items, err := rows(ctx, tasks, bson.M{"status": "pending", "linked": nil, "deadline": bson.M{"$type": "date"}}, n, bson.M{"deadline": 1, "final_retry_at": 1, "after_sending": 1})
+	items, err := rows(ctx, tasks, bson.M{"status": "pending", "linked": nil, "deadline": bson.M{"$type": "date"}, "_id": bson.M{"$type": "objectId"}, "after_sending": bson.M{"$ne": true}}, n, bson.M{"deadline": 1, "final_retry_at": 1, "after_sending": 1})
 	if err != nil {
 		return err
 	}
