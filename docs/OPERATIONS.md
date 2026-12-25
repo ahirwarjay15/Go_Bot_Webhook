@@ -8,7 +8,7 @@ The first authorized request opens a bounded Mongo client, checks the inherited 
 
 | Collection | Changes and retention |
 |---|---|
-| wh_meta | One bot, schema, epoch and enabled switch, plus daily IST high-water date |
+| wh_meta | One bot, schema, ready marker, epoch and enabled switch, plus daily IST high-water date |
 | wh_events | Primary key scoped by bot and logical work, payload until completion, generation and execution/publication checkpoints. Index next, actor/active/order, status/due and TTL purge |
 | wh_effects | Per-operation intent, typed result and status, event lookup, TTL on terminal effects only. Confirmed response bodies removed on completion |
 | wh_sessions | Per-actor lease, version and binary typed state including per-chat keys. Purge field only for inactive finite sessions |
@@ -20,7 +20,7 @@ The first authorized request opens a bounded Mongo client, checks the inherited 
 | service_locks | Original outgoing gate uses a maximum timestamp. The deployed app never acquires a polling lease |
 | anime_generation_sessions, anime_link_deliveries | Original collection, destination, send attempt and owner review information |
 
-An old index conflict stops initialization. Investigate on a copy, never drop an index automatically. The runtime does not consume MongoDB change streams. Driver monitoring sockets remain a source of network traffic while an instance is alive.
+After successful initialization the ready marker lets cold starts skip index creation and user layout checks. Restore indexes together with the database. An old index conflict stops initialization. Investigate on a copy, never drop an index automatically. The runtime does not consume MongoDB change streams. Driver monitoring sockets remain a source of network traffic while an instance is alive.
 
 ## Cutover checklist
 

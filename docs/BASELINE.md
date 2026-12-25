@@ -483,4 +483,3 @@ Functions NewNoPreviewBotClient, RequestWithContext, Error, Unwrap, applyDefault
 28 lines · SHA256 `a1fdb5024f6858a0e601beb0b6e3ff9cd68fea6d0063a012af4b104a57c969e2`
 
 Functions TestApplyDefaultItalicToPlainText
-
