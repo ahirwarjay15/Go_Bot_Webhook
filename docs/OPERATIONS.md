@@ -22,6 +22,17 @@ The first authorized request opens a bounded Mongo client, checks the inherited 
 
 After successful initialization the ready marker lets cold starts skip index creation and user layout checks. Restore indexes together with the database. An old index conflict stops initialization. Investigate on a copy, never drop an index automatically. The runtime does not consume MongoDB change streams. Driver monitoring sockets remain a source of network traffic while an instance is alive.
 
+### Additive fields from verification 1
+
+Schema 1 stays compatible with existing rows. New counters default to zero when absent. No backfill or index removal is required.
+
+- wh_events.failures counts actual error deferrals separately from attempts. Do not derive it from historical attempts.
+- wh_effects retains safe rejection labels and membership positions keyed by chat and member within the bound bot database. The latter expire after 15 days via the purge index. Retain these rows during recovery.
+- broadcast_drafts records event, recipient_count and presented_at. A displayed draft is eligible for pruning after 24 hours. Older rows without an event use creation time. An event-linked unpresented draft needs recovery or explicit review.
+- banned_users.moderation_version arbitrates promotion and ban concurrency. Keep this field with the singleton.
+
+Before reverting application code, pause ingress, settle active leases and preserve all journals. Older webhook versions can ignore added fields but do not enforce these fixes. Avoid mixed writers during rollback. Restoring a pre-audit snapshot alone would lose intervening operation receipts.
+
 ## Cutover checklist
 
 1. Export configuration securely and take a restorable database backup. Inventory the exact old bot ID, allowed updates, links destination, storage access, active deliveries, uncertain sends, drafts, jobs, pending joins, retry gates and anime sessions. Rehearse with synthetic equivalents. Use a dedicated release origin.

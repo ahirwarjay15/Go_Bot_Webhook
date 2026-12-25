@@ -2,7 +2,11 @@
 
 Experimental Telegram file bot for Vercel Go functions. The original polling application has no runtime role here. The inherited Go import path is local to this module. The entrypoints are in api/. No webhook or schedule is installed during builds or requests.
 
-Read [architecture](docs/ARCHITECTURE.md), [parity and open issues](docs/PARITY.md), [migration and rollback](docs/OPERATIONS.md), [cost model](docs/BUDGET.md) and [verification](docs/RESULTS.md) before enabling anything. Use an isolated test bot and synthetic media first.
+**[First independent audit and results](docs/AUDIT.md) · [Full command matrix](docs/COMMANDS.md)**
+
+The audit covers synthetic Telegram and scheduler fixtures, MongoDB transactions and local Vercel packaging. Live provider acceptance remains open.
+
+Read [architecture](docs/ARCHITECTURE.md), [initial parity inventory](docs/PARITY.md), [migration and rollback](docs/OPERATIONS.md), [cost model](docs/BUDGET.md) and [original migration checks](docs/RESULTS.md) before enabling anything. Use an isolated test bot and synthetic media first.
 
 ## Prepare an isolated deployment
 
