@@ -1,5 +1,7 @@
 # Independent verification 1 · 25 December 2026
 
+Historical record. See [final review](RELEASE.md) and [updated measurements and capacity](CAPACITY.md) for the current release decision.
+
 **Decision — ready for a second isolated review. Production acceptance remains open.** This report supersedes the coverage and risk estimates in [the migration test record](RESULTS.md) and [initial inventory](PARITY.md). No provider registration, live Telegram request, production data access or deployment was part of this review.
 
 | Reference | Scope |

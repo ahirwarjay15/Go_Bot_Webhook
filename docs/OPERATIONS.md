@@ -33,6 +33,12 @@ Schema 1 stays compatible with existing rows. New counters default to zero when 
 
 Before reverting application code, pause ingress, settle active leases and preserve all journals. Older webhook versions can ignore added fields but do not enforce these fixes. Avoid mixed writers during rollback. Restoring a pre-audit snapshot alone would lose intervening operation receipts.
 
+### Final verification changes
+
+The client enforces primary reads with majority read and write concern. Use a replica set that supports these operations and transactions. A delayed expiry now checks the stored deadline again. Leave linked tasks and all event generations intact. A terminal broadcast interruption can leave a job in review with a failure classification. Preserve recipient rows and inspect the associated event before taking any action. The changes require no schema rewrite or version increment.
+
+The isolated migration exercise linked an original-format pending task twice, checked only one publication, paused the binding, rejected a callback and a webhook, retired the epoch, rejected the retired ticket and recovered the same task once. The legacy file record remained unchanged. This exercise did not transfer a live Telegram registration or start a production poller.
+
 ## Cutover checklist
 
 1. Export configuration securely and take a restorable database backup. Inventory the exact old bot ID, allowed updates, links destination, storage access, active deliveries, uncertain sends, drafts, jobs, pending joins, retry gates and anime sessions. Rehearse with synthetic equivalents. Use a dedicated release origin.

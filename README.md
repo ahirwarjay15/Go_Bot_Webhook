@@ -1,12 +1,16 @@
 # Go_Bot_Webhook
 
+**READY FOR ISOLATED TEST DEPLOYMENT** · [Final review](docs/RELEASE.md) · [Measured performance and free-tier limits](docs/CAPACITY.md) · [24–48 hour test procedure](docs/SOAK.md)
+
+Production migration is on hold pending live evidence and a separate decision. Use a negative SOURCE_CHANNEL_ID for an approved test channel. Use HTTPS for token-bearing shortener providers. Generic shortener discovery stays on the configured origin. Set a provider’s exact API hostname if it differs from its website.
+
 Experimental Telegram file bot for Vercel Go functions. The original polling application has no runtime role here. The inherited Go import path is local to this module. The entrypoints are in api/. No webhook or schedule is installed during builds or requests.
 
 **[First independent audit and results](docs/AUDIT.md) · [Full command matrix](docs/COMMANDS.md)**
 
 The audit covers synthetic Telegram and scheduler fixtures, MongoDB transactions and local Vercel packaging. Live provider acceptance remains open.
 
-Read [architecture](docs/ARCHITECTURE.md), [initial parity inventory](docs/PARITY.md), [migration and rollback](docs/OPERATIONS.md), [cost model](docs/BUDGET.md) and [original migration checks](docs/RESULTS.md) before enabling anything. Use an isolated test bot and synthetic media first.
+Read [architecture](docs/ARCHITECTURE.md), [initial parity inventory](docs/PARITY.md), [migration and rollback](docs/OPERATIONS.md), [capacity model](docs/CAPACITY.md) and [original migration checks](docs/RESULTS.md) before enabling anything. Use an isolated test bot and synthetic media first.
 
 ## Prepare an isolated deployment
 

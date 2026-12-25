@@ -1,5 +1,7 @@
 # Free-plan envelope
 
+Historical record. See [final review](RELEASE.md) and [updated measurements and capacity](CAPACITY.md) for the current release decision.
+
 Use these numbers to decide whether a separate test deployment is worth trying. They do not establish hosted throughput. Verify plan, country, Git provider integration and billing caps in each account before activation. Never attach an automatically metered plan. No paid failover is implemented.
 
 ## Provider selection and limits checked on 25 December 2026
