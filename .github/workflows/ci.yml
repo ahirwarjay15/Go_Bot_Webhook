@@ -14,13 +14,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Select Git object format
+        shell: bash
+        run: |
+          case "${#GITHUB_SHA}" in
+            64) echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV" ;;
+            40) echo "GIT_DEFAULT_HASH=sha1" >> "$GITHUB_ENV" ;;
+            *) exit 1 ;;
+          esac
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm checked out revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
       - name: Download dependencies
         run: go mod download
       - name: Verify dependencies
