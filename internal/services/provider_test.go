@@ -3,6 +3,7 @@ package services
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -21,5 +22,16 @@ func TestResolvedProviderAddress(t *testing.T) {
 		if providerClient.CheckRedirect(&http.Request{URL: dest}, via) == nil {
 			t.Fatal(u)
 		}
+	}
+}
+
+func TestProviderRouting(t *testing.T) {
+	for _, name := range []string{"custom.invalid", "bit.ly.invalid", "testshareus.io", "tinyurl.com.invalid"} {
+		if providerDomain(name, "shareus.io", "bit.ly", "tinyurl.com") {
+			t.Fatal(name)
+		}
+	}
+	if _, err := ShortenURL(t.Context(), "http://provider.invalid", "secret", "https://example.org"); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatal("plaintext provider credential")
 	}
 }

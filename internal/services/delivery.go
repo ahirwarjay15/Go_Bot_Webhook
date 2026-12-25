@@ -816,8 +816,12 @@ var errUnknownSend = errors.New("after-delete completion unconfirmed")
 
 // Expire runs inside a leased event. The stable link fences cancelled and
 // superseded tasks. After Delete sends use the transport acknowledgement log.
+type ExpiryDeferred struct{ Due time.Time }
+
+func (*ExpiryDeferred) Error() string { return "expiry rescheduled" }
+
 func Expire(ctx context.Context, bot *gotgbot.Bot, db *mongo.Database, id bson.ObjectID, now time.Time, event string) error {
-	filter := bson.M{"_id": id, "linked": event, "status": "pending", "deadline": bson.M{"$lte": now}}
+	filter := bson.M{"_id": id, "linked": event, "status": "pending"}
 	var task bson.M
 	err := db.Collection("tasks").FindOne(ctx, filter).Decode(&task)
 	if err == mongo.ErrNoDocuments {
@@ -826,6 +830,14 @@ func Expire(ctx context.Context, bot *gotgbot.Bot, db *mongo.Database, id bson.O
 	if err != nil {
 		return err
 	}
+	due, valid := asTimeUTC(task["deadline"])
+	if !valid || due.IsZero() {
+		return errors.New("missing expiry deadline")
+	}
+	if due.After(now) {
+		return &ExpiryDeferred{Due: due}
+	}
+	filter["deadline"] = due
 	userID, _ := database.ToInt64(task["user_id"])
 	if userID == 0 {
 		return errors.New("invalid expiry destination")
@@ -919,8 +931,10 @@ func Expire(ctx context.Context, bot *gotgbot.Bot, db *mongo.Database, id bson.O
 			return err
 		}
 	}
-	if _, err := db.Collection("tasks").UpdateOne(ctx, filter, bson.M{"$set": bson.M{"status": "done", "finished_at": time.Now().UTC(), "after_delete_attempted": after != nil}, "$unset": bson.M{"after_sending": ""}}); err != nil {
+	if r, err := db.Collection("tasks").UpdateOne(ctx, filter, bson.M{"$set": bson.M{"status": "done", "finished_at": time.Now().UTC(), "after_delete_attempted": after != nil}, "$unset": bson.M{"after_sending": ""}}); err != nil {
 		return err
+	} else if r.MatchedCount != 1 {
+		return errors.New("expiry changed during completion")
 	}
 
 	return nil

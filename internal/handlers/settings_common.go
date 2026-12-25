@@ -419,18 +419,23 @@ func PatchSetting(ctx context.Context, db *mongo.Database, key string, values, d
 	if scope == "" {
 		return apply(ctx)
 	}
-	session, err := db.Client().StartSession()
-	if err != nil {
-		return err
-	}
-	defer session.EndSession(ctx)
-	_, err = session.WithTransaction(ctx, func(tx context.Context) (any, error) {
+	write := func(tx context.Context) (any, error) {
 		receipt, err := db.Collection("wh_effects").UpdateOne(tx, bson.M{"_id": scope + ":setting:" + key}, bson.M{"$setOnInsert": bson.M{"event": scope, "state": "confirmed"}}, options.UpdateOne().SetUpsert(true))
 		if err != nil || receipt.UpsertedCount == 0 {
 			return nil, err
 		}
 		return nil, apply(tx)
-	})
+	}
+	if mongo.SessionFromContext(ctx) != nil {
+		_, err := write(ctx)
+		return err
+	}
+	session, err := db.Client().StartSession()
+	if err != nil {
+		return err
+	}
+	defer session.EndSession(ctx)
+	_, err = session.WithTransaction(ctx, write)
 	return err
 }
 

@@ -359,7 +359,8 @@ func TestEvictedAfterTelegramAck(t *testing.T) {
 	}
 	// Simulate the acknowledgement committed before the handler could
 	// commit the FSM and release the event.
-	_, err = a.events().UpdateOne(ctx, bson.M{"_id": e.ID}, bson.M{"$set": bson.M{"status": "processing", "next": f.now.Add(lease)}})
+	e.Owner, e.Next = "evicted-owner", f.now.Add(lease)
+	_, err = a.events().UpdateOne(ctx, bson.M{"_id": e.ID}, bson.M{"$set": bson.M{"status": "processing", "owner": e.Owner, "next": e.Next}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,6 +48,9 @@ func FromEnv() (*App, error) {
 	if err != nil {
 		return nil, errors.New("invalid bot settings")
 	}
+	return configuredApp(cfg)
+}
+func configuredApp(cfg *config.Settings) (*App, error) {
 	prefix, secret, _ := strings.Cut(cfg.BotToken, ":")
 	id, err := strconv.ParseInt(prefix, 10, 64)
 	base := os.Getenv("PUBLIC_ORIGIN")
@@ -58,11 +61,12 @@ func FromEnv() (*App, error) {
 	env := os.Getenv("BOT_ENV")
 	queue := QStash{Token: os.Getenv("QSTASH_TOKEN"), Current: os.Getenv("QSTASH_CURRENT_SIGNING_KEY"), Next: os.Getenv("QSTASH_NEXT_SIGNING_KEY"), Destination: base + "/api/task", Client: &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	valid := regexp.MustCompile("^[A-Za-z0-9_-]{32,256}$")
-	if err != nil || id <= 0 || strings.Contains(secret, ":") || len(secret) < 20 || !valid.MatchString(auth) || !valid.MatchString(admin) || admin == auth || !valid.MatchString(epoch) || queue.Token == "" || queue.Current == "" || queue.Next == "" || e != nil || u.Scheme != "https" || u.Hostname() == "" || base != "https://"+u.Host || u.User != nil || (env != "test" && env != "production") || os.Getenv("VERCEL_ENV") == "preview" || (env == "production" && os.Getenv("VERCEL_ENV") != "production" && os.Getenv("ALLOW_PRODUCTION_ADMIN") != "yes") {
+	if cfg.SourceChannelID == nil || *cfg.SourceChannelID >= 0 || auth == epoch || admin == epoch || err != nil || id <= 0 || !regexp.MustCompile("^[a-zA-Z0-9_-]{20,}$").MatchString(secret) || !valid.MatchString(auth) || !valid.MatchString(admin) || admin == auth || !valid.MatchString(epoch) || queue.Token == "" || queue.Current == "" || queue.Next == "" || e != nil || u.Scheme != "https" || u.Hostname() == "" || base != "https://"+u.Host || u.User != nil || (env != "test" && env != "production") || os.Getenv("VERCEL_ENV") == "preview" || (env == "production" && os.Getenv("VERCEL_ENV") != "production" && os.Getenv("ALLOW_PRODUCTION_ADMIN") != "yes") {
 		return nil, errors.New("invalid webhook configuration")
 	}
 	tg := services.NewNoPreviewBotClient().BaseBotClient
 	tg.Client.Timeout = 7 * time.Second
+	tg.Client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &App{ID: id, Epoch: epoch, Base: base, Secret: auth, Admin: admin, Config: cfg, Queue: queue, Signer: queue, Now: time.Now, Client: tg}, nil
 }
 func Handle(w http.ResponseWriter, r *http.Request, route string) {
@@ -246,7 +250,7 @@ func (a *App) Serve(w http.ResponseWriter, r *http.Request, route string) {
 		w.WriteHeader(200)
 		return
 	}
-	if route == "telegram" && (len(r.Header.Values("X-Telegram-Bot-Api-Secret-Token")) != 1 || !equal(r.Header.Get("X-Telegram-Bot-Api-Secret-Token"), a.Secret)) || (route == "recover" || route == "ready") && !equal(r.Header.Get("Authorization"), "Bearer "+a.Admin) {
+	if route == "telegram" && (len(r.Header.Values("X-Telegram-Bot-Api-Secret-Token")) != 1 || !equal(r.Header.Get("X-Telegram-Bot-Api-Secret-Token"), a.Secret)) || (route == "recover" || route == "ready") && (len(r.Header.Values("Authorization")) != 1 || !equal(r.Header.Get("Authorization"), "Bearer "+a.Admin)) {
 		w.WriteHeader(401)
 		return
 	}
@@ -305,9 +309,12 @@ func (a *App) Serve(w http.ResponseWriter, r *http.Request, route string) {
 			var u gotgbot.Update
 			_ = json.Unmarshal(ev.Raw, &u)
 			if m := u.Message; m != nil {
-				queued = strings.HasPrefix(m.Text, "/export")
+				if fields := strings.Fields(m.Text); len(fields) > 0 && m.From != nil && services.IsOwner(m.From.Id, a.Config) && m.Chat.Type == "private" && m.Chat.Id == m.From.Id {
+					cmd, _, _ := strings.Cut(strings.ToLower(fields[0]), "@")
+					queued = cmd == "/export" || cmd == "/export_files" || cmd == "/exportfiles"
+				}
 			}
-			if q := u.CallbackQuery; q != nil && q.Data == "file:generate" {
+			if q := u.CallbackQuery; q != nil && q.Data == "file:generate" && services.IsOwner(q.From.Id, a.Config) {
 				queued = true
 			}
 			if queued {

@@ -176,6 +176,10 @@ func (a *App) run(ctx context.Context, id string, gen int64, inline bool) error 
 		}
 	}
 	err = t.execute()
+	if errors.Is(t.fault, lost) {
+		// Leave the claim to its actual owner or bounded lease recovery.
+		return lost
+	}
 	if errors.Is(t.fault, ambiguous) || errors.Is(err, ambiguous) {
 		return t.finish("ambiguous")
 	}
@@ -197,7 +201,7 @@ func (t *attempt) sessionKey() bson.M {
 	return bson.M{"_id": t.ev.Actor, "version": t.sess.Version, "owner": t.ev.Owner}
 }
 func (t *attempt) key() bson.M {
-	return bson.M{"_id": t.ev.ID, "owner": t.ev.Owner, "status": "processing", "generation": t.ev.Generation}
+	return bson.M{"_id": t.ev.ID, "owner": t.ev.Owner, "status": "processing", "generation": t.ev.Generation, "active": true, "next": bson.M{"$gt": t.Now()}}
 }
 func (t *attempt) retry(at time.Time, reason string) error {
 	// The prior FSM belongs to the suspended update until it can run again.
@@ -225,22 +229,6 @@ func (t *attempt) finish(status string) error {
 	now := t.Now().UTC()
 	fields := bson.M{"active": false, "status": status, "finished": now}
 	unset := bson.M{"next": "", "owner": ""}
-	if status != "completed" && t.ev.Kind == "expiry" {
-		state := "permanent_failure"
-		if status == "ambiguous" {
-			state = "unknown"
-		}
-		if _, err := t.DB.Collection("tasks").UpdateOne(ctx, bson.M{"_id": t.ev.Record, "status": "pending", "linked": t.ev.ID}, bson.M{"$set": bson.M{"status": state, "failed_at": now}}); err != nil {
-			return err
-		}
-	}
-	if status != "completed" && t.ev.Kind == "update" {
-		// Even when one copy or a notice is unresolved, expire every known ID.
-		_, err := t.DB.Collection("tasks").UpdateOne(ctx, bson.M{"event": t.ev.ID, "status": "delivering", "message_ids.0": bson.M{"$exists": true}}, mongo.Pipeline{{{Key: "$set", Value: bson.M{"status": "pending", "partial": true, "deadline": bson.M{"$ifNull": bson.A{"$deadline", bson.M{"$add": bson.A{now, bson.M{"$multiply": bson.A{60000, "$interval_minutes"}}}}}}}}}})
-		if err != nil {
-			return err
-		}
-	}
 	if status == "completed" {
 		fields["purge"] = now.Add(retention)
 		unset["raw"] = ""
@@ -249,6 +237,28 @@ func (t *attempt) finish(status string) error {
 	}
 	var child Event
 	commit := func(ctx context.Context) (any, error) {
+		if status != "completed" && t.ev.Kind == "broadcast" {
+			if _, err := t.DB.Collection("broadcast_jobs").UpdateOne(ctx, bson.M{"_id": t.ev.Record, "linked": t.ev.ID, "status": "processing"}, bson.M{"$set": bson.M{"status": "review", "failure": status, "failed_at": now}}); err != nil {
+				return nil, err
+			}
+		}
+		if status != "completed" && t.ev.Kind == "expiry" {
+			state := "permanent_failure"
+			if status == "ambiguous" {
+				state = "unknown"
+			}
+			if _, err := t.DB.Collection("tasks").UpdateOne(ctx, bson.M{"_id": t.ev.Record, "status": "pending", "linked": t.ev.ID}, bson.M{"$set": bson.M{"status": state, "failed_at": now}}); err != nil {
+				return nil, err
+			}
+		}
+		if status != "completed" && t.ev.Kind == "update" {
+			// Even when one copy or a notice is unresolved, expire every known ID.
+			_, err := t.DB.Collection("tasks").UpdateOne(ctx, bson.M{"event": t.ev.ID, "status": "delivering", "message_ids.0": bson.M{"$exists": true}}, mongo.Pipeline{{{Key: "$set", Value: bson.M{"status": "pending", "partial": true, "deadline": bson.M{"$ifNull": bson.A{"$deadline", bson.M{"$add": bson.A{now, bson.M{"$multiply": bson.A{60000, "$interval_minutes"}}}}}}}}}})
+			if err != nil {
+				return nil, err
+			}
+		}
+
 		if t.store != nil && status == "completed" {
 			data, err := t.store.Snapshot()
 			if err != nil {
@@ -287,7 +297,7 @@ func (t *attempt) finish(status string) error {
 		}
 		return nil, err
 	}
-	if t.store != nil && status == "completed" {
+	if t.store != nil || status != "completed" {
 		session, err := t.DB.Client().StartSession()
 		if err != nil {
 			return err
@@ -316,6 +326,9 @@ func (t *attempt) finish(status string) error {
 	return nil
 }
 func (t *attempt) execute() (err error) {
+	if t.ev.Generation < 1 || t.ev.Owner == "" {
+		return lost
+	}
 	defer func() {
 		if recover() != nil {
 			err = stop
@@ -359,7 +372,12 @@ func (t *attempt) execute() (err error) {
 		handlers.RunAnimeGeneration(b, t.ev.User, t.Config, d, t.store)
 		return nil
 	case "expiry":
-		return services.Expire(t.ctx, b, t.DB, t.ev.Record, t.Now(), t.ev.ID)
+		err := services.Expire(t.ctx, b, t.DB, t.ev.Record, t.Now(), t.ev.ID)
+		var later *services.ExpiryDeferred
+		if errors.As(err, &later) {
+			t.pause(later.Due)
+		}
+		return err
 	case "broadcast":
 		due, e := handlers.BroadcastChunk(t.ctx, b, t.DB, t.ev.Record, t.Now(), t.Config)
 		if e == nil && !due.IsZero() {

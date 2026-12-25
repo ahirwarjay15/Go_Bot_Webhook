@@ -222,7 +222,7 @@ var providerClient = &http.Client{
 func fetchShortener(ctx context.Context, client *http.Client, method, endpoint string, params map[string]string, jsonData map[string]any, headers map[string]string) (string, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return "", err
+		return "", errors.New("Invalid shortener endpoint")
 	}
 	if len(params) > 0 {
 		q := u.Query()
@@ -242,7 +242,7 @@ func fetchShortener(ctx context.Context, client *http.Client, method, endpoint s
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), bodyReader)
 	if err != nil {
-		return "", err
+		return "", errors.New("Invalid shortener request")
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
@@ -329,6 +329,15 @@ func cacheSet(key, value string) {
 	linkCache[key] = cacheEntry{expires: now.Add(linkCacheTTL), value: value}
 }
 
+func providerDomain(host string, names ...string) bool {
+	for _, name := range names {
+		if host == name || host == "www."+name || host == "api."+name {
+			return true
+		}
+	}
+	return false
+}
+
 // ShortenURL shortens longURL using known shortener contracts or generic API discovery.
 func ShortenURL(ctx context.Context, baseURL, apiToken, longURL string) (string, error) {
 	if !isHTTPURL(longURL) {
@@ -361,11 +370,10 @@ func ShortenURL(ctx context.Context, baseURL, apiToken, longURL string) (string,
 		return "", errors.New("Shortener API token is required for this provider")
 	}
 
-	keyDomain := domain
-	if keyDomain == "" {
-		keyDomain = host
+	if parsedEndpoint.Scheme != "https" && token != "" {
+		return "", errors.New("Use HTTPS for authenticated shorteners")
 	}
-	cKey := linkCacheKey(keyDomain, token, longURL)
+	cKey := linkCacheKey(endpoint, token, longURL)
 	if cached, ok := cacheGet(cKey); ok {
 		return cached, nil
 	}
@@ -374,22 +382,22 @@ func ShortenURL(ctx context.Context, baseURL, apiToken, longURL string) (string,
 	var result string
 
 	switch {
-	case strings.Contains(domain, "shareus") || strings.Contains(host, "shareus"):
+	case providerDomain(domain, "shareus.io", "shareus.in"):
 		result, err = fetchShortener(ctx, client, http.MethodGet, "https://api.shareus.io/easy_api",
 			map[string]string{"key": token, "link": longURL}, nil, nil)
-	case strings.Contains(domain, "ouo.") || host == "ouo.io" || host == "www.ouo.io" || host == "ouo.press" || host == "www.ouo.press":
+	case host == "ouo.io" || host == "www.ouo.io" || host == "ouo.press" || host == "www.ouo.press":
 		result, err = fetchShortener(ctx, client, http.MethodGet, fmt.Sprintf("https://%s/api/%s", host, url.PathEscape(token)),
 			map[string]string{"s": longURL}, nil, nil)
-	case strings.Contains(domain, "shorte.st") || strings.Contains(domain, "gestyy"):
+	case providerDomain(domain, "shorte.st", "gestyy.com"):
 		result, err = fetchShortener(ctx, client, http.MethodPut, "https://api.shorte.st/v1/data/url",
 			nil, map[string]any{"urlToShorten": longURL}, map[string]string{"public-api-token": token})
-	case strings.Contains(domain, "bit.ly") || strings.Contains(domain, "bitly.com"):
+	case providerDomain(domain, "bit.ly", "bitly.com"):
 		result, err = fetchShortener(ctx, client, http.MethodPost, "https://api-ssl.bitly.com/v4/shorten",
 			nil, map[string]any{"long_url": longURL}, map[string]string{"Authorization": "Bearer " + token})
-	case strings.Contains(domain, "adfoc.us"):
+	case providerDomain(domain, "adfoc.us"):
 		result, err = fetchShortener(ctx, client, http.MethodGet, "https://adfoc.us/api/",
 			map[string]string{"key": token, "url": longURL}, nil, nil)
-	case strings.Contains(domain, "cutt.ly"):
+	case providerDomain(domain, "cutt.ly"):
 		result, err = fetchShortener(ctx, client, http.MethodGet, "https://cutt.ly/api/api.php",
 			map[string]string{"key": token, "short": longURL}, nil, nil)
 	case host == "is.gd" || host == "www.is.gd" || host == "v.gd" || host == "www.v.gd" ||
@@ -400,24 +408,23 @@ func ShortenURL(ctx context.Context, baseURL, apiToken, longURL string) (string,
 		}
 		result, err = fetchShortener(ctx, client, http.MethodGet, fmt.Sprintf("https://%s/create.php", svc),
 			map[string]string{"format": "simple", "url": longURL}, nil, nil)
-	case strings.Contains(domain, "tinyurl.com"):
+	case providerDomain(domain, "tinyurl.com"):
 		result, err = fetchShortener(ctx, client, http.MethodGet, "https://tinyurl.com/api-create.php",
 			map[string]string{"url": longURL}, nil, nil)
-	case strings.Contains(domain, "cleanuri.com"):
+	case providerDomain(domain, "cleanuri.com"):
 		result, err = fetchShortener(ctx, client, http.MethodPost, "https://cleanuri.com/api/v1/shorten",
 			nil, map[string]any{"url": longURL}, nil)
 	default:
-		baseDomain := strings.TrimPrefix(strings.TrimPrefix(domain, "www."), "api.")
+		// Generic discovery must never forward credentials to a guessed host.
+		origin := parsedEndpoint.Scheme + "://" + parsedEndpoint.Host
 		type candidate struct {
 			endpoint string
 			params   map[string]string
 		}
 		candidates := []candidate{
 			{endpoint, map[string]string{"api": token, "url": longURL}},
-			{fmt.Sprintf("https://api.%s/api", baseDomain), map[string]string{"api": token, "url": longURL}},
-			{fmt.Sprintf("https://%s/api", baseDomain), map[string]string{"api": token, "url": longURL, "format": "text"}},
-			{fmt.Sprintf("https://api.%s/api", baseDomain), map[string]string{"api": token, "url": longURL, "format": "text"}},
-			{fmt.Sprintf("https://%s/easy_api", baseDomain), map[string]string{"key": token, "link": longURL}},
+			{origin + "/api", map[string]string{"api": token, "url": longURL, "format": "text"}},
+			{origin + "/easy_api", map[string]string{"key": token, "link": longURL}},
 		}
 		seen := make(map[string]bool)
 		var lastErr string
@@ -452,7 +459,12 @@ func ShortenURL(ctx context.Context, baseURL, apiToken, longURL string) (string,
 	if err != nil {
 		return "", err
 	}
-	if token != "" && (strings.Contains(result, token) || strings.Contains(result, url.QueryEscape(token)) || strings.Contains(result, url.PathEscape(token))) {
+	parsedResult, parseErr := url.Parse(result)
+	if parseErr != nil || parsedResult.User != nil || reBadURLBody.MatchString(result) {
+		return "", errors.New("Invalid shortener result")
+	}
+	unescaped, _ := url.QueryUnescape(result)
+	if token != "" && (strings.Contains(unescaped, token) || strings.Contains(result, token) || strings.Contains(result, url.QueryEscape(token)) || strings.Contains(result, url.PathEscape(token))) {
 		return "", errors.New("Provider echoed credentials")
 	}
 	cacheSet(cKey, result)

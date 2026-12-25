@@ -39,29 +39,58 @@ func preserveAfterDeleteTasks(ctx context.Context, db *mongo.Database) error {
 }
 
 func setAutoDeleteEnabled(ctx context.Context, db *mongo.Database, enabled bool) error {
-	if !enabled {
-		if err := preserveAfterDeleteTasks(ctx, db); err != nil {
-			return err
-		}
-	}
-	if err := PatchSetting(ctx, db, "auto_delete", bson.M{"enabled": enabled}, bson.M{"minutes": 5, "notice": DefaultSettingsNotice}); err != nil {
-		return err
-	}
-	if !enabled {
-		return PatchSetting(ctx, db, "after_delete", bson.M{"enabled": false}, bson.M{"text": DefaultSettingsAfterText, "button_text": DefaultSettingsAfterButton})
-	}
-	return nil
+	return changeDeletion(ctx, db, "auto_delete", &enabled)
+}
+func setAfterDeleteEnabled(ctx context.Context, db *mongo.Database, enabled bool) error {
+	return changeDeletion(ctx, db, "after_delete", &enabled)
 }
 
-func setAfterDeleteEnabled(ctx context.Context, db *mongo.Database, enabled bool) error {
-	if enabled {
-		if err := db.Collection("settings").FindOne(ctx, bson.M{"key": "auto_delete", "enabled": true}).Err(); err != nil {
-			return err
-		}
-	} else if err := preserveAfterDeleteTasks(ctx, db); err != nil {
+// Read the toggle and change dependent settings in the same transaction.
+// Both commands and callbacks share the receipt, including across a replay.
+func changeDeletion(ctx context.Context, db *mongo.Database, key string, value *bool) error {
+	session, err := db.Client().StartSession()
+	if err != nil {
 		return err
 	}
-	return PatchSetting(ctx, db, "after_delete", bson.M{"enabled": enabled}, bson.M{"text": DefaultSettingsAfterText, "button_text": DefaultSettingsAfterButton})
+	defer session.EndSession(ctx)
+	_, err = session.WithTransaction(ctx, func(tx context.Context) (any, error) {
+		if scope := services.Scope(tx); scope != "" {
+			e := db.Collection("wh_effects").FindOne(tx, bson.M{"_id": scope + ":setting:" + key}).Err()
+			if e == nil {
+				return nil, nil
+			}
+			if e != mongo.ErrNoDocuments {
+				return nil, e
+			}
+		}
+		enabled := false
+		if value == nil {
+			var old struct{ Enabled bool }
+			e := db.Collection("settings").FindOne(tx, bson.M{"key": key, "channel": bson.M{"$exists": false}}).Decode(&old)
+			if e != nil && e != mongo.ErrNoDocuments {
+				return nil, e
+			}
+			enabled = !old.Enabled
+		} else {
+			enabled = *value
+		}
+		if !enabled {
+			if err := preserveAfterDeleteTasks(tx, db); err != nil {
+				return nil, err
+			}
+		}
+		if key == "auto_delete" {
+			if err := PatchSetting(tx, db, key, bson.M{"enabled": enabled}, bson.M{"minutes": 5, "notice": DefaultSettingsNotice}); err != nil || enabled {
+				return nil, err
+			}
+		} else if enabled {
+			if err := db.Collection("settings").FindOne(tx, bson.M{"key": "auto_delete", "enabled": true}).Err(); err != nil {
+				return nil, err
+			}
+		}
+		return nil, PatchSetting(tx, db, "after_delete", bson.M{"enabled": enabled}, bson.M{"text": DefaultSettingsAfterText, "button_text": DefaultSettingsAfterButton})
+	})
+	return err
 }
 
 type directSettingPrompt struct{ Field, Text string }

@@ -147,8 +147,8 @@ func TestNonOwnerCommands(t *testing.T) {
 	for _, cmd := range cmds {
 		id++
 		update(t, a, id, "/"+cmd+" 55")
-		if strings.HasPrefix(cmd, "export") {
-			tick(t, a, f, len(f.queue)-1)
+		if len(f.queue) > 0 {
+			t.Fatal("non-owner scheduled a task", cmd)
 		}
 	}
 	if len(f.calls) > 0 {

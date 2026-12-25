@@ -296,11 +296,14 @@ func HandleBroadcastCallback(b *gotgbot.Bot, ctx *ext.Context, settings *config.
 	}
 
 	if action == "no" || action == "back" {
-		res, _ := db.DB.Collection("broadcast_drafts").DeleteOne(bg, bson.M{
+		res, err := db.DB.Collection("broadcast_drafts").DeleteOne(bg, bson.M{
 			"admin_id":  adminID,
 			"status":    "draft",
 			"draft_key": draftKey,
 		})
+		if err != nil {
+			return err
+		}
 		if res == nil || res.DeletedCount == 0 {
 			_, _ = q.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "This broadcast draft is no longer active.", ShowAlert: true})
 			return nil
@@ -340,6 +343,9 @@ func HandleBroadcastCallback(b *gotgbot.Bot, ctx *ext.Context, settings *config.
 		options.FindOneAndUpdate().SetReturnDocument(options.After),
 	).Decode(&draft)
 	if err != nil {
+		if err != mongo.ErrNoDocuments {
+			return err
+		}
 		_, _ = q.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "No pending broadcast draft, or it has already been queued.", ShowAlert: true})
 		return nil
 	}

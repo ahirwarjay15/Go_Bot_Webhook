@@ -10,7 +10,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
+	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 )
 
 func CleanupCompletedTransients(ctx context.Context, db *mongo.Database) (map[string]int64, error) {
@@ -98,6 +100,9 @@ func (d *Database) Connect(ctx context.Context) error {
 	clientOpts := options.Client().
 		ApplyURI(d.Settings.MongoDBURI).
 		SetAppName("File-Bot-Webhook").
+		SetReadPreference(readpref.Primary()).
+		SetWriteConcern(writeconcern.Majority()).
+		SetReadConcern(readconcern.Majority()).
 		SetMaxPoolSize(6).SetMinPoolSize(0).SetMaxConnecting(2).SetMaxConnIdleTime(60 * time.Second).SetTimeout(5 * time.Second).
 		SetServerSelectionTimeout(4 * time.Second).
 		SetConnectTimeout(4 * time.Second).

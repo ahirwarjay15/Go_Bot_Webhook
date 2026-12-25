@@ -15,6 +15,7 @@ import (
 	"github.com/ahirwarjay15/bot-go/internal/fsm"
 	"github.com/ahirwarjay15/bot-go/internal/services"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
@@ -85,6 +86,20 @@ func HandleSettingsCallback(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 		return nil
 	}
 	userID := q.From.Id
+
+	// An old panel can still carry a valid keyboard if replacement cleanup failed.
+	// Child panels created after the latest root remain valid.
+	var root struct {
+		MessageID int64 `bson:"message_id"`
+	}
+	err := db.DB.Collection("settings").FindOne(bg, bson.M{"key": "settings_panel", "channel": fmt.Sprintf("settings_panel:%d:%d", userID, chatID)}).Decode(&root)
+	if err != nil && err != mongo.ErrNoDocuments {
+		return err
+	}
+	if root.MessageID > qMsg.MessageId {
+		_, _ = q.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "This panel has expired."})
+		return nil
+	}
 
 	pending := store.GetData(chatID, userID)
 	if state := store.GetState(chatID, userID); state == StateAnimeChannel || strings.HasPrefix(state, "AnimeStates:") || strings.HasPrefix(state, "FileStates:") || state == StateShortenerWaitingURL || strings.HasPrefix(state, "BatchState:") {
@@ -810,10 +825,7 @@ func HandleSettingsCallback(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 		RenderAuto(bg, b, q, db.DB)
 
 	case action == "auto_toggle":
-		var cfg bson.M
-		_ = db.DB.Collection("settings").FindOne(bg, bson.M{"key": "auto_delete"}).Decode(&cfg)
-		cur, _ := cfg["enabled"].(bool)
-		if err := setAutoDeleteEnabled(bg, db.DB, !cur); err != nil {
+		if err := changeDeletion(bg, db.DB, "auto_delete", nil); err != nil {
 			_, _ = q.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Could not save settings.", ShowAlert: true})
 			return err
 		}
@@ -906,10 +918,7 @@ func HandleSettingsCallback(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 		RenderAfter(bg, b, q, db.DB)
 
 	case action == "after_toggle":
-		var cfg bson.M
-		_ = db.DB.Collection("settings").FindOne(bg, bson.M{"key": "after_delete"}).Decode(&cfg)
-		cur, _ := cfg["enabled"].(bool)
-		if err := setAfterDeleteEnabled(bg, db.DB, !cur); err != nil {
+		if err := changeDeletion(bg, db.DB, "after_delete", nil); err != nil {
 			_, _ = q.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Enable Auto Delete first, or try again if the setting could not be saved.", ShowAlert: true})
 			return nil
 		}

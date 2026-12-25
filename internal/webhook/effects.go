@@ -21,6 +21,7 @@ type effect struct {
 	State, Reason string
 	Response      []byte
 	Code          int
+	RetryAt       time.Time `bson:"retry_at"`
 }
 
 func (t *attempt) abort(err error) { t.fault = err; panic(stop) }
@@ -46,6 +47,44 @@ func (t *attempt) gate() {
 		t.pause(lock.Outgoing)
 	}
 }
+
+// Verify the durable owner immediately before reserving an outbound mutation.
+// A pause cannot recall a request already sent to Telegram.
+func (t *attempt) authorizeMutation() {
+	if t.ev.Owner == "" {
+		t.abort(lost)
+	}
+	if !t.ev.Next.After(t.Now()) {
+		t.abort(lost)
+	}
+	if err := t.enabled(t.ctx); err != nil {
+		t.abort(lost)
+	}
+	if err := t.events().FindOne(t.ctx, t.key(), options.FindOne().SetProjection(bson.M{"_id": 1})).Err(); err != nil {
+		t.abort(lost)
+	}
+	var filter bson.M
+	var collection string
+	switch t.ev.Kind {
+	case "expiry":
+		collection = "tasks"
+		filter = bson.M{"_id": t.ev.Record, "linked": t.ev.ID, "status": "pending", "deadline": bson.M{"$lte": t.Now()}}
+	case "broadcast":
+		collection = "broadcast_jobs"
+		filter = bson.M{"_id": t.ev.Record, "linked": t.ev.ID, "status": "processing"}
+	}
+	if filter != nil {
+		err := t.DB.Collection(collection).FindOne(t.ctx, filter, options.FindOne().SetProjection(bson.M{"_id": 1})).Err()
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			t.pause(t.Now().Add(time.Second))
+		}
+		t.check(err)
+	}
+	if !t.ev.Next.After(t.Now()) {
+		t.abort(lost)
+	}
+}
+
 func (t *attempt) call(ctx context.Context, method string, p map[string]any, send func() (json.RawMessage, error)) (json.RawMessage, error) {
 	switch method {
 	case "getUpdates", "setWebhook", "deleteWebhook":
@@ -88,6 +127,9 @@ func (t *attempt) call(ctx context.Context, method string, p map[string]any, sen
 				}
 				t.abort(ambiguous)
 			case "retry":
+				if old.RetryAt.After(t.Now()) {
+					t.pause(old.RetryAt)
+				}
 			default:
 				t.abort(lost)
 			}
@@ -100,8 +142,14 @@ func (t *attempt) call(ctx context.Context, method string, p map[string]any, sen
 	}
 	t.gate()
 	if !read {
+		if t.ev.Generation > 0 {
+			t.authorizeMutation()
+		}
 		_, err := coll.UpdateOne(t.ctx, bson.M{"_id": key, "state": "retry"}, bson.M{"$set": bson.M{"event": t.ev.ID, "method": method, "state": "sending", "updated": t.Now().UTC()}}, options.UpdateOne().SetUpsert(true))
 		t.check(err)
+	}
+	if t.ev.Generation > 0 && !t.ev.Next.After(t.Now()) {
+		t.abort(lost)
 	}
 	t.calls++
 	raw, err := send()

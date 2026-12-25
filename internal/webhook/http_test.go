@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/ahirwarjay15/bot-go/internal/config"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -109,5 +110,33 @@ func TestDuplicateAuthenticationHeaders(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatal(route, rec.Code)
 		}
+	}
+}
+
+func TestDeploymentConfiguration(t *testing.T) {
+	channel := int64(-101)
+	cfg := &config.Settings{BotToken: "101:" + strings.Repeat("z", 32), SourceChannelID: &channel}
+	env := map[string]string{
+		"BOT_ENV": "test", "VERCEL_ENV": "", "PUBLIC_ORIGIN": "https://fixture.invalid",
+		"MAINTENANCE_SECRET": strings.Repeat("a", 32), "TELEGRAM_WEBHOOK_SECRET": strings.Repeat("b", 32),
+		"WEBHOOK_EPOCH": strings.Repeat("c", 32), "QSTASH_TOKEN": "fixture", "QSTASH_CURRENT_SIGNING_KEY": "one", "QSTASH_NEXT_SIGNING_KEY": "two", "ALLOW_PRODUCTION_ADMIN": "",
+	}
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
+	app, err := configuredApp(cfg)
+	if err != nil || app.ID != 101 {
+		t.Fatal("test configuration rejected")
+	}
+	for k, v := range map[string]string{"VERCEL_ENV": "preview", "PUBLIC_ORIGIN": "http://fixture.invalid", "BOT_ENV": "production", "WEBHOOK_EPOCH": env["MAINTENANCE_SECRET"], "QSTASH_TOKEN": ""} {
+		t.Setenv(k, v)
+		if _, err := configuredApp(cfg); err == nil {
+			t.Fatal("accepted", k)
+		}
+		t.Setenv(k, env[k])
+	}
+	channel = 101
+	if _, err := configuredApp(cfg); err == nil {
+		t.Fatal("accepted private user as storage")
 	}
 }
