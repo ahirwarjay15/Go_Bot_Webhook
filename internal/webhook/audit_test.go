@@ -328,3 +328,80 @@ func TestDailyBoundaryAndReplay(t *testing.T) {
 	assertCount(t, a, "broadcast_drafts", bson.M{}, 1)
 	assertCount(t, a, "broadcast_drafts", bson.M{"event": "pending"}, 1)
 }
+
+func TestExpiredPromptBehindPriorUpdate(t *testing.T) {
+	a, f := setup(t)
+	update(t, a, 1, "/set_start")
+	f.now = f.now.Add(25 * time.Hour)
+	_, err := a.insert(t.Context(), Event{ID: "101:u:2", Kind: "update", Due: f.now, User: 42, Actor: "101:42", Order: 2, Raw: fixtureMessage(2, "on")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update(t, cold(a), 3, "/stats")
+	assertCount(t, a, "wh_events", bson.M{"reason": "ordered"}, 1)
+	update(t, cold(a), 2, "on")
+	assertCount(t, a, "settings", bson.M{"key": "start_message"}, 0)
+}
+
+func TestDisconnectedAtReceipt(t *testing.T) {
+	a, f := setup(t)
+	b := cold(a)
+	b.DB = nil
+	ctx := t.Context()
+	if err := b.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	for _, app := range []*App{b, a} {
+		run := &attempt{App: app, ctx: ctx, ev: Event{ID: "interrupted"}, seen: map[string]int{}, budget: time.Now().Add(time.Second)}
+		func() {
+			defer func() {
+				if recover() != stop {
+					t.Error("expected suspension")
+				}
+			}()
+			run.call(ctx, "copyMessage", map[string]any{"message_id": 5}, func() (json.RawMessage, error) {
+				calls++
+				if err := b.DB.Client().Disconnect(ctx); err != nil {
+					t.Fatal(err)
+				}
+				return json.RawMessage(`{"message_id": 8}`), nil
+			})
+		}()
+		if app == a && !errors.Is(run.fault, ambiguous) {
+			t.Fatalf("replayed a lost receipt: %v", run.fault)
+		}
+	}
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+	assertCount(t, a, "wh_effects", bson.M{"state": "sending"}, 1)
+	if request(b, "telegram", "POST", fixtureMessage(4, "/stats"), a.Secret) != 503 {
+		t.Fatal("acknowledged disconnected database")
+	}
+	assertCount(t, a, "wh_events", bson.M{}, 0)
+	update(t, cold(a), 4, "/stats")
+	if f.calls["sendMessage"] != 1 {
+		t.Fatal(f.calls)
+	}
+}
+
+func TestTemporaryReadFailure(t *testing.T) {
+	a, _ := setup(t)
+	for _, code := range []int{408, 500, 503} {
+		run := &attempt{App: a, ctx: t.Context(), budget: time.Now().Add(time.Second)}
+		func() {
+			defer func() {
+				if recover() != stop {
+					t.Error("expected retry")
+				}
+			}()
+			run.call(t.Context(), "getChatMember", nil, func() (json.RawMessage, error) {
+				return nil, &gotgbot.TelegramError{Code: code}
+			})
+		}()
+		if run.fault == nil || services.IsTelegramAPIError(run.fault) || errors.Is(run.fault, ambiguous) {
+			t.Fatal(code, run.fault)
+		}
+	}
+}

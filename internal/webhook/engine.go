@@ -145,6 +145,17 @@ func (a *App) run(ctx context.Context, id string, gen int64, inline bool) error 
 		defer func() {
 			_, _ = sessions.UpdateOne(ctx, t.sessionKey(), bson.M{"$unset": bson.M{"until": "", "owner": ""}})
 		}()
+		if !t.sess.Expires.IsZero() && !t.sess.Expires.After(now) {
+			// Never extend an expired snapshot if the next update is suspended.
+			result, err := sessions.UpdateOne(ctx, t.sessionKey(), bson.M{"$unset": bson.M{"data": "", "expires": ""}})
+			if err != nil {
+				return err
+			}
+			if result.MatchedCount != 1 {
+				return lost
+			}
+			t.sess = session{Version: t.sess.Version}
+		}
 		if event.Kind == "update" {
 			var prior Event
 			err = a.events().FindOne(ctx, bson.M{"active": true, "actor": event.Actor, "order": bson.M{"$gt": 0, "$lt": event.Order}}, options.FindOne().SetSort(bson.D{{Key: "order", Value: 1}})).Decode(&prior)
@@ -158,13 +169,6 @@ func (a *App) run(ctx context.Context, id string, gen int64, inline bool) error 
 			if !errors.Is(err, mongo.ErrNoDocuments) {
 				return err
 			}
-		}
-		if !t.sess.Expires.IsZero() && !t.sess.Expires.After(now) {
-			// Never extend an expired snapshot if the next update is suspended.
-			if _, err = sessions.UpdateOne(ctx, t.sessionKey(), bson.M{"$unset": bson.M{"data": "", "expires": ""}}); err != nil {
-				return err
-			}
-			t.sess = session{Version: t.sess.Version}
 		}
 		t.store, err = fsm.Restore(t.sess.Data)
 		if err != nil {

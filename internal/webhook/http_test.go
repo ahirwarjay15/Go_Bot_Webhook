@@ -97,3 +97,17 @@ func TestStrictEnvelope(t *testing.T) {
 		}
 	}
 }
+
+func TestDuplicateAuthenticationHeaders(t *testing.T) {
+	a := &App{Secret: "fixture", Now: time.Now}
+	for route, header := range map[string]string{"telegram": "X-Telegram-Bot-Api-Secret-Token", "task": "Upstash-Signature"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/"+route, strings.NewReader("{}"))
+		req.Header.Add(header, "fixture")
+		req.Header.Add(header, "other")
+		rec := httptest.NewRecorder()
+		a.Serve(rec, req, route)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatal(route, rec.Code)
+		}
+	}
+}
