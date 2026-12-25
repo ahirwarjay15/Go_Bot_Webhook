@@ -40,6 +40,12 @@ func (a *App) link(ctx context.Context, c *mongo.Collection, filter bson.M, fiel
 		if err != nil || r.MatchedCount == 0 {
 			return nil, err
 		}
+		if e.Kind == "broadcast" && filter["status"] == "retry_requested" {
+			// Only the winner can reset failed recipients, before any delivery.
+			if _, err = a.DB.Collection("broadcast_recipients").UpdateMany(tx, bson.M{"job_id": e.Record, "status": "failed"}, bson.M{"$set": bson.M{"status": "pending"}, "$unset": bson.M{"retry_at": "", "error": "", "finished_at": ""}}); err != nil {
+				return nil, err
+			}
+		}
 		next, err = a.insert(tx, e)
 		return nil, err
 	})
@@ -72,10 +78,19 @@ func (a *App) bridge(ctx context.Context, n int) error {
 		return err
 	}
 	for _, draft := range items {
-		if _, err = handlers.MaterializeBroadcast(ctx, a.DB, draft); err != nil {
-			return err
+		session, e := a.DB.Client().StartSession()
+		if e != nil {
+			return e
 		}
-		if _, err = drafts.UpdateOne(ctx, bson.M{"_id": draft["_id"], "status": "queued"}, bson.M{"$set": bson.M{"status": "running"}}); err != nil {
+		_, err = session.WithTransaction(ctx, func(tx context.Context) (any, error) {
+			r, e := drafts.UpdateOne(tx, bson.M{"_id": draft["_id"], "status": "queued"}, bson.M{"$set": bson.M{"status": "running"}})
+			if e != nil || r.MatchedCount == 0 {
+				return nil, e
+			}
+			return handlers.MaterializeBroadcast(tx, a.DB, draft)
+		})
+		session.EndSession(ctx)
+		if err != nil {
 			return err
 		}
 	}
@@ -86,12 +101,6 @@ func (a *App) bridge(ctx context.Context, n int) error {
 	}
 	for _, job := range items {
 		id := job["_id"].(bson.ObjectID)
-		if job["status"] == "retry_requested" {
-			// A repeated setup pass changes only failed recipients.
-			if _, err = a.DB.Collection("broadcast_recipients").UpdateMany(ctx, bson.M{"job_id": id, "status": "failed"}, bson.M{"$set": bson.M{"status": "pending"}, "$unset": bson.M{"retry_at": "", "error": "", "finished_at": ""}}); err != nil {
-				return err
-			}
-		}
 		key := fmt.Sprintf("%d:b:%s:%v", a.ID, id.Hex(), job["retry_key"])
 		err = a.link(ctx, jobs, bson.M{"_id": id, "status": job["status"], "retry_key": job["retry_key"]}, bson.M{"status": "processing"}, Event{ID: key, Kind: "broadcast", Record: id, Due: a.Now().UTC()})
 		failures = errors.Join(failures, err)
@@ -181,7 +190,7 @@ func (a *App) daily(ctx context.Context) error {
 	for name, f := range map[string]bson.M{
 		"tasks":             {"status": "done", "finished_at": bson.M{"$lt": cutoff}},
 		"delivery_requests": {"status": bson.M{"$in": bson.A{"done", "failed"}}, "updated_at": bson.M{"$lt": cutoff}},
-		"broadcast_drafts":  {"status": "draft", "created_at": bson.M{"$lt": now.Add(-24 * time.Hour)}},
+		"broadcast_drafts":  {"status": "draft", "$or": bson.A{bson.M{"event": nil, "created_at": bson.M{"$lt": now.Add(-24 * time.Hour)}}, bson.M{"presented_at": bson.M{"$lt": now.Add(-24 * time.Hour)}}}},
 	} {
 		if err = prune(ctx, a.DB.Collection(name), f, 1000); err != nil {
 			return err

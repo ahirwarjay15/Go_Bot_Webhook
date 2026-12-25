@@ -144,9 +144,9 @@ func handleDirectSettingInput(b *gotgbot.Bot, ctx *ext.Context, settings *config
 		enabled := low == "on"
 		switch field {
 		case "direct_start":
-			err = PatchSetting(bg, db.DB, "start_message", bson.M{"enabled": enabled}, bson.M{"text": DefaultSettingsStartText})
+			err = PatchSetting(bg, db.DB, "start_message", bson.M{"enabled": enabled}, bson.M{"text": DefaultSettingsStartText, "button_enabled": false, "button_text": "", "button_url": "", "about_enabled": true})
 		case "direct_invalid":
-			err = PatchSetting(bg, db.DB, "invalid_post", bson.M{"enabled": enabled}, bson.M{"text": DefaultInvalid})
+			err = PatchSetting(bg, db.DB, "invalid_post", bson.M{"enabled": enabled}, bson.M{"text": DefaultInvalid, "about_enabled": false})
 		case "direct_auto_delete":
 			err = setAutoDeleteEnabled(bg, db.DB, enabled)
 		case "direct_after_delete":

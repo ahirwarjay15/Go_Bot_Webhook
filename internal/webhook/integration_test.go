@@ -39,6 +39,12 @@ type fake struct {
 	fail      bool
 	flood     string
 	uncertain string
+	seconds   int
+	reject    string
+	code      int
+	denied    bool
+	left      bool
+	trace     []wireCall
 }
 
 func (f *fake) Publish(_ context.Context, t Ticket, at time.Time) error {
@@ -55,10 +61,20 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	method := path.Base(r.URL.Path)
 	f.calls[method]++
+	f.trace = append(f.trace, wireCall{method, r.FormValue("text"), r.FormValue("chat_id"), r.FormValue("message_id"), r.FormValue("reply_markup"), time.Now()})
+	if f.reject == method {
+		w.WriteHeader(f.code)
+		fmt.Fprintf(w, `{"ok":false,"error_code":%d,"description":"Bad Request: message to delete not found"}`, f.code)
+		return
+	}
 	if f.flood == method {
 		f.flood = ""
 		w.WriteHeader(429)
-		fmt.Fprint(w, `{"ok":false,"error_code":429,"description":"retry later","parameters":{"retry_after":800000}}`)
+		delay := f.seconds
+		if delay == 0 {
+			delay = 800000
+		}
+		fmt.Fprintf(w, `{"ok":false,"error_code":429,"description":"retry later","parameters":{"retry_after":%d}}`, delay)
 		return
 	}
 	if f.uncertain == method {
@@ -74,7 +90,13 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = `{"id":-345,"type":"channel","title":"Test"}`
 	case "getChatMember":
 		result = `{"status":"administrator","user":{"id":101,"is_bot":true},"can_post_messages":true}`
-	case "sendMessage", "copyMessage", "editMessageText":
+		if f.denied {
+			result = strings.Replace(result, `"can_post_messages":true`, `"can_post_messages":false`, 1)
+		}
+		if f.left {
+			result = `{"status":"left","user":{"id":42,"is_bot":false}}`
+		}
+	case "sendMessage", "sendDocument", "copyMessage", "editMessageText":
 		result = fmt.Sprintf(`{"chat":{"id":42,"type":"private"},"message_id":%d}`, 100+f.calls[method])
 	}
 	fmt.Fprintf(w, `{"ok":true,"result":%s}`, result)

@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -155,8 +156,31 @@ func (a *App) enabled(ctx context.Context) error {
 func decodeUpdate(raw []byte) (*gotgbot.Update, int64, error) {
 	var u gotgbot.Update
 	bad := errors.New("invalid update")
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || json.Unmarshal(raw, &u) != nil || u.UpdateId <= 0 {
+	// Reject duplicate envelope keys before the Go decoder can merge them.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	open, e := dec.Token()
+	if e != nil || open != json.Delim('{') {
+		return nil, 0, bad
+	}
+	fields := map[string]bool{}
+	for dec.More() {
+		key, e := dec.Token()
+		name, ok := key.(string)
+		if e != nil || !ok || fields[name] || len(fields) >= 2 {
+			return nil, 0, bad
+		}
+		switch name {
+		case "update_id", "message", "callback_query", "chat_member", "chat_join_request":
+		default:
+			return nil, 0, bad
+		}
+		fields[name] = true
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return nil, 0, bad
+		}
+	}
+	if !fields["update_id"] || len(fields) != 2 || json.Unmarshal(raw, &u) != nil || u.UpdateId <= 0 {
 		return nil, 0, bad
 	}
 	n := 0
@@ -174,20 +198,20 @@ func decodeUpdate(raw []byte) (*gotgbot.Update, int64, error) {
 	if q := u.CallbackQuery; q != nil {
 		n++
 		user = q.From.Id
-		if q.Id == "" || q.Data == "" {
+		if q.Id == "" || q.Data == "" || len(q.Data) > 64 || q.From.Id <= 0 {
 			return nil, 0, bad
 		}
 	}
 	if j := u.ChatJoinRequest; j != nil {
 		n++
 		user = j.From.Id
-		if j.Chat.Id == 0 {
+		if j.Chat.Id == 0 || j.Date <= 0 || j.From.Id <= 0 {
 			return nil, 0, bad
 		}
 	}
 	if m := u.ChatMember; m != nil {
 		n++
-		if m.NewChatMember == nil || m.Chat.Id == 0 {
+		if m.Date <= 0 || m.OldChatMember == nil || m.NewChatMember == nil || m.Chat.Id == 0 {
 			return nil, 0, bad
 		}
 		user = m.NewChatMember.MergeChatMember().User.Id
@@ -222,7 +246,7 @@ func (a *App) Serve(w http.ResponseWriter, r *http.Request, route string) {
 		w.WriteHeader(200)
 		return
 	}
-	if route == "telegram" && !equal(r.Header.Get("X-Telegram-Bot-Api-Secret-Token"), a.Secret) || (route == "recover" || route == "ready") && !equal(r.Header.Get("Authorization"), "Bearer "+a.Admin) {
+	if route == "telegram" && (len(r.Header.Values("X-Telegram-Bot-Api-Secret-Token")) != 1 || !equal(r.Header.Get("X-Telegram-Bot-Api-Secret-Token"), a.Secret)) || (route == "recover" || route == "ready") && !equal(r.Header.Get("Authorization"), "Bearer "+a.Admin) {
 		w.WriteHeader(401)
 		return
 	}
@@ -247,7 +271,7 @@ func (a *App) Serve(w http.ResponseWriter, r *http.Request, route string) {
 		}
 		ev = Event{ID: fmt.Sprintf("%d:u:%d", a.ID, u.UpdateId), Kind: "update", User: uid, Actor: fmt.Sprintf("%d:%d", a.ID, uid), Order: u.UpdateId, Raw: raw, Due: now}
 	case "task", "daily":
-		if !a.Signer.Verify(r.Header.Get("Upstash-Signature"), raw, a.Base+"/api/"+route, now) {
+		if len(r.Header.Values("Upstash-Signature")) != 1 || !a.Signer.Verify(r.Header.Get("Upstash-Signature"), raw, a.Base+"/api/"+route, now) {
 			w.WriteHeader(401)
 			return
 		}

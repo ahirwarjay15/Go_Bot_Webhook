@@ -18,9 +18,9 @@ import (
 )
 
 type effect struct {
-	State    string
-	Response []byte
-	Code     int
+	State, Reason string
+	Response      []byte
+	Code          int
 }
 
 func (t *attempt) abort(err error) { t.fault = err; panic(stop) }
@@ -71,7 +71,7 @@ func (t *attempt) call(ctx context.Context, method string, p map[string]any, sen
 			case "confirmed":
 				return old.Response, nil
 			case "rejected":
-				return nil, &gotgbot.TelegramError{Method: method, Code: old.Code, Description: "previous rejection"}
+				return nil, &gotgbot.TelegramError{Method: method, Code: old.Code, Description: old.Reason}
 			case "sending", "ambiguous":
 				// An interrupted delete can safely be repeated against exactly
 				// the same IDs. A send has no equivalent idempotency guarantee.
@@ -105,23 +105,32 @@ func (t *attempt) call(ctx context.Context, method string, p map[string]any, sen
 	}
 	t.calls++
 	raw, err := send()
+	// Finish the small synchronous receipt write even if the inbound
+	// connection disappeared after Telegram responded.
+	receiptCtx, cancelReceipt := context.WithTimeout(context.WithoutCancel(t.ctx), 3*time.Second)
+	defer cancelReceipt()
 	record := func(fields bson.M) {
 		if read {
 			return
 		}
 		fields["updated"] = t.Now().UTC()
-		result, e := coll.UpdateOne(t.ctx, bson.M{"_id": key, "state": "sending"}, bson.M{"$set": fields})
+		result, e := coll.UpdateOne(receiptCtx, bson.M{"_id": key, "state": "sending"}, bson.M{"$set": fields})
 		t.check(e)
 		if result.ModifiedCount != 1 {
 			t.abort(lost)
 		}
 	}
-	if delay, ok := services.RetryAfterSeconds(err); ok {
+	delay, limited := services.RetryAfterSeconds(err)
+	var tg *gotgbot.TelegramError
+	if !limited && errors.As(err, &tg) && tg.Code == 429 {
+		// The provider omitted retry_after. Defer conservatively for all callers.
+		delay, limited = 60, true
+	}
+	if limited {
 		until := ceil(t.Now().Add(time.Duration(delay) * time.Second))
 		t.until = until
-		checkpoint, cancel := context.WithTimeout(context.WithoutCancel(t.ctx), 3*time.Second)
-		defer cancel()
-		r, e := t.DB.Collection("service_locks").UpdateOne(checkpoint, bson.M{"_id": "telegram-retry-after"}, bson.M{"$max": bson.M{"outgoing": until}}, options.UpdateOne().SetUpsert(true))
+
+		r, e := t.DB.Collection("service_locks").UpdateOne(receiptCtx, bson.M{"_id": "telegram-retry-after"}, bson.M{"$max": bson.M{"outgoing": until}}, options.UpdateOne().SetUpsert(true))
 		t.check(e)
 		if r.ModifiedCount+r.UpsertedCount > 0 {
 			slog.Warn("Telegram FloodWait persisted", "retry_at", until)
@@ -135,6 +144,9 @@ func (t *attempt) call(ctx context.Context, method string, p map[string]any, sen
 		panic(stop)
 	}
 	if read {
+		if errors.As(err, &tg) && (tg.Code >= 500 || tg.Code == 408) {
+			t.abort(errors.New("temporary Telegram read failure"))
+		}
 		if err != nil && !services.IsTelegramBadRequest(err) && !services.IsTelegramForbidden(err) {
 			t.abort(err)
 		}
@@ -157,13 +169,16 @@ func (t *attempt) call(ctx context.Context, method string, p map[string]any, sen
 		record(bson.M{"state": "confirmed", "response": []byte(raw)})
 		return raw, nil
 	}
-	var tg *gotgbot.TelegramError
 	if errors.As(err, &tg) && tg.Code >= 400 && tg.Code < 500 && tg.Code != 408 {
-		if tg.Code == 429 {
-			record(bson.M{"state": "retry"})
-			t.pause(t.Now().Add(time.Minute))
+		// Only retain safe classifications used by downstream idempotency checks.
+		reason := "previous rejection"
+		for _, v := range []string{"message to delete not found", "message is not modified"} {
+			if strings.Contains(strings.ToLower(tg.Description), v) {
+				reason = v
+				break
+			}
 		}
-		record(bson.M{"state": "rejected", "code": tg.Code})
+		record(bson.M{"state": "rejected", "code": tg.Code, "reason": reason})
 		return nil, err
 	}
 	if method == "deleteMessages" || method == "deleteMessage" {

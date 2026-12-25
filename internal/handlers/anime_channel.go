@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"sync"
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext"
@@ -21,8 +20,6 @@ import (
 const StateAnimeChannel = "AnimeChannel:waiting"
 const animeChannelRequestID = 5201
 
-var animeChannelCache sync.Map
-
 func animeChannelFilter(botID int64) bson.M {
 	return bson.M{"key": "anime_links_channel", "channel": fmt.Sprintf("bot:%d", botID)}
 }
@@ -32,7 +29,7 @@ func LoadAnimeLinksChannel(ctx context.Context, db *mongo.Database, botID int64)
 	var row bson.M
 	err := db.Collection("settings").FindOne(ctx, animeChannelFilter(botID)).Decode(&row)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		animeChannelCache.Delete(botID)
+
 		return 0, nil
 	}
 	if err != nil {
@@ -42,13 +39,8 @@ func LoadAnimeLinksChannel(ctx context.Context, db *mongo.Database, botID int64)
 	if id >= 0 {
 		return 0, errors.New("invalid saved anime links channel")
 	}
-	animeChannelCache.Store(botID, id)
-	return id, nil
-}
 
-func IsAnimeLinksChannel(botID, chatID int64) bool {
-	v, ok := animeChannelCache.Load(botID)
-	return ok && v == chatID
+	return id, nil
 }
 
 func animeChannelPickerKeyboard() *gotgbot.ReplyKeyboardMarkup {
@@ -190,7 +182,7 @@ func HandleAnimeChannelInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.
 		answer("Could not save the channel. Please try again.")
 		return true
 	}
-	animeChannelCache.Store(b.Id, chat.Id)
+
 	success, err := b.SendMessage(id, fmt.Sprintf("<i>✨ Links channel saved: %s.</i>", html.EscapeString(chat.Title)), &gotgbot.SendMessageOpts{ParseMode: "HTML", ReplyMarkup: gotgbot.ReplyKeyboardRemove{RemoveKeyboard: true}})
 	if err != nil || success == nil {
 		return true

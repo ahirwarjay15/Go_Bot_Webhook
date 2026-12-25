@@ -127,7 +127,17 @@ func buildDispatcher(destination int64, onError func(error), settings *config.Se
 		cmd := ""
 		if isCommand {
 			first := strings.Fields(msg.Text)[0]
-			cmd = services.CanonicalCommand(strings.ToLower(strings.TrimPrefix(strings.SplitN(first, "@", 2)[0], "/")))
+			name, target, addressed := strings.Cut(first, "@")
+			if addressed {
+				me, err := services.GetBotIdentity(b)
+				if err != nil {
+					return err
+				}
+				if me == nil || !strings.EqualFold(target, me.Username) {
+					return nil
+				}
+			}
+			cmd = services.CanonicalCommand(strings.ToLower(strings.TrimPrefix(name, "/")))
 		}
 
 		if msg.From != nil && services.IsOwner(msg.From.Id, settings) {

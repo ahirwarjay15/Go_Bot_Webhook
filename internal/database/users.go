@@ -252,6 +252,15 @@ func SetUserBanned(ctx context.Context, db *mongo.Database, userID int64, banned
 	changed := false
 	_, err = session.WithTransaction(ctx, func(sessCtx context.Context) (any, error) {
 		if banned {
+			// A concurrent promotion writes this transaction's ban document,
+			// forcing a retry before either role can become inconsistent.
+			e := db.Collection("moderators").FindOne(sessCtx, bson.M{"user_id": userID}).Err()
+			if e == nil {
+				return nil, fmt.Errorf("moderator cannot be banned")
+			}
+			if e != mongo.ErrNoDocuments {
+				return nil, e
+			}
 			if blocked, err := Banned(sessCtx, db, userID); err != nil {
 				return nil, err
 			} else if blocked {
@@ -338,13 +347,6 @@ func SetUserBanned(ctx context.Context, db *mongo.Database, userID int64, banned
 		return false, nil
 	}
 
-	bannedMu.Lock()
-	if banned {
-		bannedUserIDs[userID] = struct{}{}
-	} else {
-		delete(bannedUserIDs, userID)
-	}
-	bannedMu.Unlock()
 	return true, nil
 }
 
@@ -448,8 +450,7 @@ func initializeUserStorage(ctx context.Context, db *mongo.Database) error {
 	if _, err := db.Collection("banned_users").UpdateOne(ctx, bson.M{"_id": BannedDocumentID}, bson.M{"$setOnInsert": bson.M{"id": ""}}, options.UpdateOne().SetUpsert(true)); err != nil {
 		return err
 	}
-	_, err := LoadBannedUserCache(ctx, db)
-	return err
+	return nil
 }
 
 // MigrateUserStorage converts legacy user/ban representations to comma-separated strings.
@@ -696,4 +697,43 @@ func Banned(ctx context.Context, db *mongo.Database, id int64) (bool, error) {
 func Blocked(ctx context.Context, db *mongo.Database, id int64) bool {
 	yes, err := Banned(ctx, db, id)
 	return yes || err != nil
+}
+
+// AddModerator serializes changes to the three moderator slots across owners.
+// A write conflict on the same singleton also arbitrates against a ban.
+func AddModerator(ctx context.Context, db *mongo.Database, uid int64, name string) error {
+	if uid <= 0 {
+		return fmt.Errorf("invalid moderator")
+	}
+	session, err := db.Client().StartSession()
+	if err != nil {
+		return err
+	}
+	defer session.EndSession(ctx)
+	_, err = session.WithTransaction(ctx, func(tx context.Context) (any, error) {
+		result, e := db.Collection("banned_users").UpdateOne(tx, bson.M{"_id": BannedDocumentID}, bson.M{"$inc": bson.M{"moderation_version": 1}})
+		if e != nil {
+			return nil, e
+		}
+		if result.MatchedCount != 1 {
+			return nil, fmt.Errorf("missing ban record")
+		}
+		blocked, e := Banned(tx, db, uid)
+		if e != nil {
+			return nil, e
+		}
+		if blocked {
+			return nil, fmt.Errorf("moderator is banned")
+		}
+		mods := db.Collection("moderators")
+		count, e := mods.CountDocuments(tx, bson.M{}, options.Count().SetLimit(3))
+		if e != nil {
+			return nil, e
+		}
+		if count >= 3 {
+			return nil, fmt.Errorf("all moderator slots occupied")
+		}
+		return mods.InsertOne(tx, bson.M{"user_id": uid, "first_name": name})
+	})
+	return err
 }

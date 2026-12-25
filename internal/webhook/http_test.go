@@ -84,3 +84,16 @@ func TestQStashPublishWire(t *testing.T) {
 		t.Fatal("quota swallowed")
 	}
 }
+
+func TestStrictEnvelope(t *testing.T) {
+	for _, raw := range []string{
+		`{"update_id":1,"update_id":2,"message":{"chat":{"id":5},"message_id":8}}`,
+		`{"update_id":1,"chat_member":{"date":1,"chat":{"id":-1},"new_chat_member":{"status":"member","user":{"id":2}}}}`,
+		`{"update_id":1,"callback_query":{"data":"x","from":{"id":3}}}`,
+		`{"update_id":1,"message":{"chat":{"id":5},"message_id":8}}{}`,
+	} {
+		if _, _, err := decodeUpdate([]byte(raw)); err == nil {
+			t.Fatal("invalid update accepted")
+		}
+	}
+}

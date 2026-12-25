@@ -47,6 +47,9 @@ func GetBotIdentity(bot *gotgbot.Bot) (*gotgbot.User, error) {
 		return nil, fmt.Errorf("Telegram returned an incomplete bot identity")
 	}
 	identityMu.Lock()
+	if len(identityCache) >= 64 {
+		clear(identityCache)
+	}
 	identityCache[bot.Id] = me
 	identityMu.Unlock()
 	return me, nil

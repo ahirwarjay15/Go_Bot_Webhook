@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext"
@@ -178,7 +180,7 @@ func HandleSettingsInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.Sett
 
 	firstToken := ""
 	if parts := strings.Fields(msg.Text); len(parts) > 0 {
-		firstToken = strings.ToLower(parts[0])
+		firstToken = strings.ToLower(strings.SplitN(parts[0], "@", 2)[0])
 	}
 	if strings.HasPrefix(msg.Text, "/") && !(field == "animation_frames_collect" && firstToken == "/done") {
 		return false
@@ -951,33 +953,7 @@ func HandleSettingsInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.Sett
 		if noticeText == "" {
 			noticeText = value
 		}
-		entDocs := make(bson.A, 0, len(msg.Entities))
-		for _, ent := range msg.Entities {
-			doc := bson.M{
-				"type":   ent.Type,
-				"offset": ent.Offset,
-				"length": ent.Length,
-			}
-			if ent.Url != "" {
-				doc["url"] = ent.Url
-			}
-			if ent.Language != "" {
-				doc["language"] = ent.Language
-			}
-			if ent.CustomEmojiId != "" {
-				doc["custom_emoji_id"] = ent.CustomEmojiId
-			}
-			if ent.User != nil {
-				doc["user"] = bson.M{
-					"id":         ent.User.Id,
-					"is_bot":     ent.User.IsBot,
-					"first_name": ent.User.FirstName,
-					"last_name":  ent.User.LastName,
-					"username":   ent.User.Username,
-				}
-			}
-			entDocs = append(entDocs, doc)
-		}
+		entDocs := noticeEntities(msg)
 		if err := PatchSetting(bg, db.DB, "auto_delete", bson.M{"notice": noticeText, "notice_entities": entDocs}, bson.M{"enabled": false, "minutes": 5}); err != nil {
 			_, _ = b.SendMessage(msg.Chat.Id, "Could not save settings. Please try again.", nil)
 			return true
@@ -1134,10 +1110,11 @@ func HandleSettingsInput(b *gotgbot.Bot, ctx *ext.Context, settings *config.Sett
 			return true
 		}
 		name := fmt.Sprintf("User %d", uid)
-		if _, err := db.DB.Collection("moderators").InsertOne(bg, bson.M{"user_id": uid, "first_name": name}); err != nil {
+		if err := database.AddModerator(bg, db.DB, uid, name); err != nil {
 			TrackedAnswer(b, store, chatID, userID, "Could not save moderator.", "", nil)
 			return true
 		}
+		_ = services.SetUserCommands(b, uid)
 		TrackedAnswer(b, store, chatID, userID, fmt.Sprintf("✨ Successfully added %s as moderator.", name), "", nil)
 
 	default:
@@ -1210,7 +1187,7 @@ func HandleSetStartText(b *gotgbot.Bot, ctx *ext.Context, settings *config.Setti
 		_, _ = b.SendMessage(msg.Chat.Id, "Usage: /set_start_text TEXT", nil)
 		return nil
 	}
-	if err := PatchSetting(bg, db.DB, "start_message", bson.M{"text": arg}, bson.M{"enabled": true}); err != nil {
+	if err := PatchSetting(bg, db.DB, "start_message", bson.M{"text": FormattedInputText(commandContent(msg, arg), arg)}, bson.M{"enabled": true}); err != nil {
 		_, _ = b.SendMessage(msg.Chat.Id, "Could not save settings. Please try again.", nil)
 		return err
 	}
@@ -1255,7 +1232,7 @@ func HandleSetInvalidText(b *gotgbot.Bot, ctx *ext.Context, settings *config.Set
 		_, _ = b.SendMessage(msg.Chat.Id, "Usage: /set_invalid_text TEXT", nil)
 		return nil
 	}
-	if err := PatchSetting(bg, db.DB, "invalid_post", bson.M{"text": arg}, bson.M{"enabled": true, "about_enabled": false}); err != nil {
+	if err := PatchSetting(bg, db.DB, "invalid_post", bson.M{"text": FormattedInputText(commandContent(msg, arg), arg)}, bson.M{"enabled": true, "about_enabled": false}); err != nil {
 		_, _ = b.SendMessage(msg.Chat.Id, "Could not save settings. Please try again.", nil)
 		return err
 	}
@@ -1335,7 +1312,7 @@ func HandleSetNotice(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings
 		_, _ = b.SendMessage(msg.Chat.Id, "Usage: /set_notice TEXT", nil)
 		return nil
 	}
-	if err := PatchSetting(bg, db.DB, "auto_delete", bson.M{"notice": arg, "notice_entities": bson.A{}}, bson.M{"enabled": false, "minutes": 5}); err != nil {
+	if err := PatchSetting(bg, db.DB, "auto_delete", bson.M{"notice": arg, "notice_entities": noticeEntities(commandContent(msg, arg))}, bson.M{"enabled": false, "minutes": 5}); err != nil {
 		_, _ = b.SendMessage(msg.Chat.Id, "Could not save settings. Please try again.", nil)
 		return err
 	}
@@ -1380,7 +1357,7 @@ func HandleSetAfterDeleteText(b *gotgbot.Bot, ctx *ext.Context, settings *config
 		_, _ = b.SendMessage(msg.Chat.Id, "Usage: /set_after_delete_text TEXT", nil)
 		return nil
 	}
-	if err := PatchSetting(bg, db.DB, "after_delete", bson.M{"text": arg}, bson.M{"enabled": false, "button_text": DefaultSettingsAfterButton}); err != nil {
+	if err := PatchSetting(bg, db.DB, "after_delete", bson.M{"text": FormattedInputText(commandContent(msg, arg), arg)}, bson.M{"enabled": false, "button_text": DefaultSettingsAfterButton}); err != nil {
 		_, _ = b.SendMessage(msg.Chat.Id, "Could not save settings. Please try again.", nil)
 		return err
 	}
@@ -1445,4 +1422,57 @@ func HandleSetShortener(b *gotgbot.Bot, ctx *ext.Context, settings *config.Setti
 	}
 	_, _ = b.SendMessage(msg.Chat.Id, fmt.Sprintf("✨ Shortener provider configured: %s. API token is stored privately.", parsed.Host), nil)
 	return nil
+}
+
+// Rebase Telegram UTF-16 entity offsets to the argument, excluding the
+// bot_command entity and whitespace, without mutating the incoming message.
+func commandContent(msg *gotgbot.Message, arg string) *gotgbot.Message {
+	body := strings.TrimLeftFunc(msg.Text, unicode.IsSpace)
+	first := strings.IndexFunc(body, unicode.IsSpace)
+	if first < 0 {
+		return &gotgbot.Message{Text: arg}
+	}
+	remainder := strings.TrimLeftFunc(body[first:], unicode.IsSpace)
+	start := int64(len(utf16.Encode([]rune(msg.Text[:len(msg.Text)-len(remainder)]))))
+	end := start + int64(len(utf16.Encode([]rune(arg))))
+	out := &gotgbot.Message{Text: arg}
+	for _, e := range msg.Entities {
+		left, right := max(start, e.Offset), min(end, e.Offset+e.Length)
+		if right <= left || e.Type == "bot_command" {
+			continue
+		}
+		e.Offset, e.Length = left-start, right-left
+		out.Entities = append(out.Entities, e)
+	}
+	return out
+}
+func noticeEntities(msg *gotgbot.Message) bson.A {
+	entDocs := make(bson.A, 0, len(msg.Entities))
+	for _, ent := range msg.Entities {
+		doc := bson.M{
+			"type":   ent.Type,
+			"offset": ent.Offset,
+			"length": ent.Length,
+		}
+		if ent.Url != "" {
+			doc["url"] = ent.Url
+		}
+		if ent.Language != "" {
+			doc["language"] = ent.Language
+		}
+		if ent.CustomEmojiId != "" {
+			doc["custom_emoji_id"] = ent.CustomEmojiId
+		}
+		if ent.User != nil {
+			doc["user"] = bson.M{
+				"id":         ent.User.Id,
+				"is_bot":     ent.User.IsBot,
+				"first_name": ent.User.FirstName,
+				"last_name":  ent.User.LastName,
+				"username":   ent.User.Username,
+			}
+		}
+		entDocs = append(entDocs, doc)
+	}
+	return entDocs
 }

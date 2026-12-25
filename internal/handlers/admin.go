@@ -124,10 +124,7 @@ func HandleAddMod(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings, d
 		_, _ = b.SendMessage(msg.Chat.Id, "<i>A maximum of 3 moderators is allowed.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
 		return nil
 	}
-	_, err := db.DB.Collection("moderators").InsertOne(bg, bson.M{
-		"user_id":    uid,
-		"first_name": fmt.Sprintf("User %d", uid),
-	})
+	err := database.AddModerator(bg, db.DB, uid, fmt.Sprintf("User %d", uid))
 	if err != nil {
 		return err
 	}
@@ -156,7 +153,7 @@ func HandleDelMod(b *gotgbot.Bot, ctx *ext.Context, settings *config.Settings, d
 		return nil
 	}
 	uid, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil || uid < 0 {
+	if err != nil || uid <= 0 {
 		_, _ = b.SendMessage(msg.Chat.Id, "<i>Usage: /del_mod <code>TELEGRAM_USER_ID</code></i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
 		return nil
 	}

@@ -144,14 +144,6 @@ func BuildForceJoinPage(ctx context.Context, db *mongo.Database, settings *confi
 		rows = append(rows, []kbButton{{"✚ ADD", "settings:forcejoin_add"}})
 	}
 	enabled := len(channels) > 0
-	if curEn, ok := cfg["enabled"].(bool); !ok || curEn != enabled {
-		_, _ = db.Collection("settings").UpdateOne(
-			ctx,
-			bson.M{"key": "force_join"},
-			bson.M{"$set": bson.M{"enabled": enabled}},
-			options.UpdateOne().SetUpsert(true),
-		)
-	}
 	rows = append(rows,
 		[]kbButton{{"CAPTION", "settings:forcejoin_message"}, {"MEDIA", "settings:forcejoin_media"}},
 		[]kbButton{{"VERIFY", "settings:forcejoin_verify_text"}},
@@ -347,20 +339,6 @@ func RenderAnimation(ctx context.Context, b *gotgbot.Bot, q *gotgbot.CallbackQue
 	var raw bson.M
 	_ = db.Collection("settings").FindOne(ctx, bson.M{"key": "animation"}).Decode(&raw)
 	cfg := NormalizeAnimationConfig(raw)
-	_, _ = db.Collection("settings").UpdateOne(
-		ctx,
-		bson.M{"key": "animation"},
-		bson.M{
-			"$set": bson.M{
-				"frames":  cfg["frames"],
-				"speed":   cfg["speed"],
-				"mode":    cfg["mode"],
-				"enabled": cfg["enabled"],
-			},
-			"$unset": bson.M{"prefix": "", "prefix_enabled": "", "frames_enabled": ""},
-		},
-		options.UpdateOne().SetUpsert(true),
-	)
 	text, markup := BuildAnimationPage(cfg)
 	EditSettingsPage(b, q, text, markup)
 }
@@ -752,7 +730,7 @@ func HandleSettingsCommand(b *gotgbot.Bot, ctx *ext.Context, settings *config.Se
 		if !ok1 || prevChat == 0 {
 			prevChat = msg.Chat.Id
 		}
-		if prevMid, ok2 := database.ToInt64(previous["message_id"]); ok2 && prevMid > 0 {
+		if prevMid, ok2 := database.ToInt64(previous["message_id"]); ok2 && prevMid > 0 && (prevChat != panel.Chat.Id || prevMid != panel.MessageId) {
 			safeDeleteMessage(b, prevChat, prevMid)
 		}
 	}

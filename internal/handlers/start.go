@@ -333,60 +333,6 @@ func toFloat64(v any) (float64, bool) {
 	}
 }
 
-func persistNormalizedAnimIfNeeded(ctx context.Context, db *mongo.Database, raw, normalized bson.M) {
-	needsSave := false
-	for _, k := range []string{"prefix", "prefix_enabled", "frames_enabled"} {
-		if _, exists := raw[k]; exists {
-			needsSave = true
-			break
-		}
-	}
-	if !needsSave {
-		var rawFrames []string
-		if rf, ok := database.AsSlice(raw["frames"]); ok {
-			for _, f := range rf {
-				rawFrames = append(rawFrames, fmt.Sprint(f))
-			}
-		} else if sf, ok := raw["frames"].([]string); ok {
-			rawFrames = sf
-		}
-		normFrames, _ := normalized["frames"].([]string)
-		rawMode, hasMode := raw["mode"].(string)
-		normMode, _ := normalized["mode"].(string)
-		rawEn, hasEn := raw["enabled"].(bool)
-		normEn, _ := normalized["enabled"].(bool)
-		rawSpeed, hasSpeed := toFloat64(raw["speed"])
-		normSpeed, _ := normalized["speed"].(float64)
-
-		if !hasMode || rawMode != normMode ||
-			!hasEn || rawEn != normEn ||
-			!hasSpeed || rawSpeed != normSpeed ||
-			!slices.Equal(rawFrames, normFrames) {
-			needsSave = true
-		}
-	}
-	if needsSave {
-		_, _ = db.Collection("settings").UpdateOne(
-			ctx,
-			bson.M{"key": "animation"},
-			bson.M{
-				"$set": bson.M{
-					"frames":  normalized["frames"],
-					"speed":   normalized["speed"],
-					"mode":    normalized["mode"],
-					"enabled": normalized["enabled"],
-				},
-				"$unset": bson.M{
-					"prefix":         "",
-					"prefix_enabled": "",
-					"frames_enabled": "",
-				},
-			},
-			options.UpdateOne().SetUpsert(true),
-		)
-	}
-}
-
 func LoadGateSettings(ctx context.Context, db *mongo.Database) (bson.M, bson.M, map[string]bson.M, error) {
 	forceCfg := bson.M{}
 	rawAnim := bson.M{}
@@ -422,7 +368,7 @@ func LoadGateSettings(ctx context.Context, db *mongo.Database) (bson.M, bson.M, 
 		return nil, nil, nil, err
 	}
 	animCfg := NormalizeAnimationConfig(rawAnim)
-	persistNormalizedAnimIfNeeded(ctx, db, rawAnim, animCfg)
+
 	return forceCfg, animCfg, channelConfigs, nil
 }
 
@@ -433,7 +379,7 @@ func LoadAnimationConfig(ctx context.Context, db *mongo.Database) bson.M {
 		raw = bson.M{}
 	}
 	norm := NormalizeAnimationConfig(raw)
-	persistNormalizedAnimIfNeeded(ctx, db, raw, norm)
+
 	return norm
 }
 
@@ -806,7 +752,7 @@ func pendingRequestIsRecent(pending bson.M, now time.Time) bool {
 	return age >= 0 && age < 15*24*time.Hour
 }
 
-// JoinStatus concurrently checks required Force Sub channels and batches pending-request lookups.
+// JoinStatus checks required Force Sub channels and batches pending-request lookups.
 func JoinStatus(ctx context.Context, bot *gotgbot.Bot, userID int64, channels []string, db *mongo.Database, channelConfigs map[string]bson.M) []string {
 	if len(channels) == 0 {
 		return nil
@@ -1498,6 +1444,35 @@ func HandleStartAboutBack(b *gotgbot.Bot, ctx *ext.Context, db *database.Databas
 	return nil
 }
 
+// A membership event can arrive before an older join request. Commit the
+// per-chat member position and pending list together. Telegram may reset
+// update IDs after inactivity, so compare event date first.
+func membershipTransition(ctx context.Context, db *mongo.Database, chat, user, date, order int64, apply func(context.Context) error) error {
+	session, err := db.Client().StartSession()
+	if err != nil {
+		return err
+	}
+	defer session.EndSession(ctx)
+	_, err = session.WithTransaction(ctx, func(tx context.Context) (any, error) {
+		positions := db.Collection("wh_effects")
+		id := fmt.Sprintf("membership:%d:%d", chat, user)
+		var last struct{ Date, Order int64 }
+		err := positions.FindOne(tx, bson.M{"_id": id}).Decode(&last)
+		if err != nil && err != mongo.ErrNoDocuments {
+			return nil, err
+		}
+		if err == nil && (last.Date > date || last.Date == date && last.Order >= order) {
+			return nil, nil
+		}
+		_, err = positions.UpdateOne(tx, bson.M{"_id": id}, bson.M{"$set": bson.M{"date": date, "order": order, "state": "membership", "purge": time.Now().UTC().Add(15 * 24 * time.Hour)}}, options.UpdateOne().SetUpsert(true))
+		if err != nil {
+			return nil, err
+		}
+		return nil, apply(tx)
+	})
+	return err
+}
+
 func HandleChatJoinRequest(b *gotgbot.Bot, ctx *ext.Context, db *database.Database) error {
 	ev := ctx.ChatJoinRequest
 	if ev == nil {
@@ -1505,29 +1480,31 @@ func HandleChatJoinRequest(b *gotgbot.Bot, ctx *ext.Context, db *database.Databa
 	}
 	chatID := ev.Chat.Id
 	userID := ev.From.Id
-	requestedAt := time.Now().UTC()
-	_, err := db.DB.Collection("pending_join_requests").UpdateOne(
-		services.RequestContext(b),
-		bson.M{"_id": chatID},
-		mongo.Pipeline{
-			{{Key: "$set", Value: bson.M{
-				"users": bson.M{
-					"$concatArrays": bson.A{
-						bson.M{
-							"$filter": bson.M{
-								"input": bson.M{"$ifNull": bson.A{"$users", bson.A{}}},
-								"as":    "entry",
-								"cond":  bson.M{"$ne": bson.A{"$$entry.id", userID}},
+	requestedAt := time.Unix(ev.Date, 0).UTC()
+	return membershipTransition(services.RequestContext(b), db.DB, chatID, userID, ev.Date, ctx.UpdateId, func(tx context.Context) error {
+		_, err := db.DB.Collection("pending_join_requests").UpdateOne(
+			tx,
+			bson.M{"_id": chatID},
+			mongo.Pipeline{
+				{{Key: "$set", Value: bson.M{
+					"users": bson.M{
+						"$concatArrays": bson.A{
+							bson.M{
+								"$filter": bson.M{
+									"input": bson.M{"$ifNull": bson.A{"$users", bson.A{}}},
+									"as":    "entry",
+									"cond":  bson.M{"$ne": bson.A{"$$entry.id", userID}},
+								},
 							},
+							bson.A{bson.M{"id": userID, "t": requestedAt}},
 						},
-						bson.A{bson.M{"id": userID, "t": requestedAt}},
 					},
-				},
-			}}},
-		},
-		options.UpdateOne().SetUpsert(true),
-	)
-	return err
+				}}},
+			},
+			options.UpdateOne().SetUpsert(true),
+		)
+		return err
+	})
 }
 
 func HandleChatMember(b *gotgbot.Bot, ctx *ext.Context, db *database.Database) error {
@@ -1545,18 +1522,22 @@ func HandleChatMember(b *gotgbot.Bot, ctx *ext.Context, db *database.Database) e
 	if oldJoined || !newJoined {
 		return nil
 	}
-	bg := services.RequestContext(b)
 	chatID := ev.Chat.Id
-	_, _ = db.DB.Collection("pending_join_requests").UpdateOne(
-		bg,
-		bson.M{"_id": chatID},
-		bson.M{"$pull": bson.M{"users": bson.M{"id": newMerged.User.Id}}},
-	)
-	_, _ = db.DB.Collection("pending_join_requests").DeleteOne(
-		bg,
-		bson.M{"_id": chatID, "users": bson.M{"$size": 0}},
-	)
-	return nil
+	return membershipTransition(services.RequestContext(b), db.DB, chatID, newMerged.User.Id, ev.Date, ctx.UpdateId, func(bg context.Context) error {
+		_, err := db.DB.Collection("pending_join_requests").UpdateOne(
+			bg,
+			bson.M{"_id": chatID},
+			bson.M{"$pull": bson.M{"users": bson.M{"id": newMerged.User.Id}}},
+		)
+		if err != nil {
+			return err
+		}
+		_, err = db.DB.Collection("pending_join_requests").DeleteOne(
+			bg,
+			bson.M{"_id": chatID, "users": bson.M{"$size": 0}},
+		)
+		return err
+	})
 }
 
 func hasCallback(msg *gotgbot.Message, data string) bool {
@@ -1678,16 +1659,6 @@ func HandleForceJoinCheck(b *gotgbot.Bot, ctx *ext.Context, settings *config.Set
 	}
 	channels, _ := EffectiveForceJoinChannels(bg, db.DB, settings, forceCfg)
 	selectedMedia := SelectForceJoinMedia(forceCfg)
-	forceSubEnabled := len(channels) > 0
-	if curEn, exists := forceCfg["enabled"].(bool); !exists || curEn != forceSubEnabled {
-		_, _ = db.DB.Collection("settings").UpdateOne(
-			bg,
-			bson.M{"key": "force_join"},
-			bson.M{"$set": bson.M{"enabled": forceSubEnabled}},
-			options.UpdateOne().SetUpsert(true),
-		)
-	}
-
 	animEnabled, _ := animCfg["enabled"].(bool)
 	animMode, _ := animCfg["mode"].(string)
 	if animMode == "" {

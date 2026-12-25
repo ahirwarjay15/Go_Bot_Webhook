@@ -27,14 +27,14 @@ var ambiguous = errors.New("unresolved Telegram mutation")
 var stop = errors.New("checkpoint and suspend")
 
 type Event struct {
-	ID                                      string `bson:"_id"`
-	Kind, Status, Actor, Owner, Publication string
-	User, Order, Generation, Attempts       int64
-	Record                                  bson.ObjectID
-	Raw                                     []byte `bson:"raw,omitempty"`
-	Due, Next                               time.Time
-	Active                                  bool
-	Panel                                   int64
+	ID                                          string `bson:"_id"`
+	Kind, Status, Actor, Owner, Publication     string
+	User, Order, Generation, Attempts, Failures int64
+	Record                                      bson.ObjectID
+	Raw                                         []byte `bson:"raw,omitempty"`
+	Due, Next                                   time.Time
+	Active                                      bool
+	Panel                                       int64
 }
 type session struct {
 	Version int64
@@ -160,7 +160,11 @@ func (a *App) run(ctx context.Context, id string, gen int64, inline bool) error 
 			}
 		}
 		if !t.sess.Expires.IsZero() && !t.sess.Expires.After(now) {
-			t.sess.Data = nil
+			// Never extend an expired snapshot if the next update is suspended.
+			if _, err = sessions.UpdateOne(ctx, t.sessionKey(), bson.M{"$unset": bson.M{"data": "", "expires": ""}}); err != nil {
+				return err
+			}
+			t.sess = session{Version: t.sess.Version}
 		}
 		t.store, err = fsm.Restore(t.sess.Data)
 		if err != nil {
@@ -178,7 +182,7 @@ func (a *App) run(ctx context.Context, id string, gen int64, inline bool) error 
 		err = t.fault
 	}
 	if err != nil {
-		if services.IsTelegramAPIError(err) || event.Attempts >= 10 {
+		if services.IsTelegramAPIError(err) || event.Failures >= 9 {
 			return t.finish("dead")
 		}
 		return t.retry(now.Add(time.Minute), "error")
@@ -199,7 +203,11 @@ func (t *attempt) retry(at time.Time, reason string) error {
 		}
 	}
 	var next Event
-	err := t.events().FindOneAndUpdate(t.ctx, t.key(), bson.M{"$set": bson.M{"status": "retryable", "publication": "new", "reason": reason, "due": ceil(at), "next": t.Now().UTC().Add(10 * time.Second)}, "$inc": bson.M{"generation": 1}}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&next)
+	inc := bson.M{"generation": 1}
+	if reason == "error" {
+		inc["failures"] = 1
+	}
+	err := t.events().FindOneAndUpdate(t.ctx, t.key(), bson.M{"$set": bson.M{"status": "retryable", "publication": "new", "reason": reason, "due": ceil(at), "next": t.Now().UTC().Add(10 * time.Second)}, "$inc": inc}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&next)
 	if err != nil {
 		return err
 	}

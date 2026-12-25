@@ -309,6 +309,15 @@ func cacheSet(key, value string) {
 			delete(linkCache, k)
 		}
 	}
+	// Remove expired keys from the eviction order as well as the map.
+	kept := linkCacheOrder[:0]
+	for _, k := range linkCacheOrder {
+		if _, ok := linkCache[k]; ok {
+			kept = append(kept, k)
+		}
+	}
+	clear(linkCacheOrder[len(kept):])
+	linkCacheOrder = kept
 	for len(linkCache) >= linkCacheMaxEntries && len(linkCacheOrder) > 0 {
 		oldest := linkCacheOrder[0]
 		linkCacheOrder = linkCacheOrder[1:]

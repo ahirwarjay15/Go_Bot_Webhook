@@ -153,12 +153,17 @@ func HandleBroadcastCommand(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 	}
 	adminID := msg.From.Id
 	var active bson.M
-	if db.DB.Collection("broadcast_drafts").FindOne(bg, bson.M{
-		"admin_id": adminID,
-		"status":   bson.M{"$in": bson.A{"draft", "queued", "running"}},
-	}).Decode(&active) == nil {
-		_, _ = b.SendMessage(msg.Chat.Id, "<i>You already have a pending broadcast draft or an active broadcast. Finish it before starting another.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
-		return nil
+	scope := services.Scope(bg)
+	err := db.DB.Collection("broadcast_drafts").FindOne(bg, bson.M{
+		"admin_id": adminID, "status": bson.M{"$in": bson.A{"draft", "queued", "running"}},
+	}).Decode(&active)
+	if err != nil && err != mongo.ErrNoDocuments {
+		return err
+	}
+	resume := err == nil && scope != "" && active["event"] == scope && active["status"] == "draft"
+	if err == nil && !resume {
+		_, err = b.SendMessage(msg.Chat.Id, "<i>You already have a pending broadcast draft or an active broadcast. Finish it before starting another.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
+		return err
 	}
 
 	source := msg.ReplyToMessage
@@ -183,26 +188,31 @@ func HandleBroadcastCommand(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 	}
 
 	draftKey := broadcastToken(8)
-	_, err := db.DB.Collection("broadcast_drafts").UpdateOne(
-		bg,
-		bson.M{"admin_id": adminID, "status": bson.M{"$nin": bson.A{"draft", "queued", "running"}}},
-		bson.M{"$set": bson.M{
-			"admin_id":       adminID,
-			"chat_id":        source.Chat.Id,
-			"message_id":     source.MessageId,
-			"reply_markup":   markupData,
-			"pin_after_send": pinAfterSend,
-			"created_at":     time.Now().UTC(),
-			"draft_key":      draftKey,
-			"status":         "draft",
-		}},
-		options.UpdateOne().SetUpsert(true),
-	)
-	if err != nil {
-		_, _ = b.SendMessage(msg.Chat.Id, "<i>Could not create the broadcast draft. Please try again.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
-		return nil
-	}
+	if resume {
+		draftKey, _ = active["draft_key"].(string)
+		recipients, _ = database.ToInt64(active["recipient_count"])
+	} else {
+		_, err = db.DB.Collection("broadcast_drafts").UpdateOne(
+			bg,
+			bson.M{"admin_id": adminID, "status": bson.M{"$nin": bson.A{"draft", "queued", "running"}}},
+			bson.M{"$set": bson.M{
+				"admin_id":       adminID,
+				"chat_id":        source.Chat.Id,
+				"message_id":     source.MessageId,
+				"reply_markup":   markupData,
+				"pin_after_send": pinAfterSend,
+				"created_at":     time.Now().UTC(),
+				"draft_key":      draftKey, "event": scope, "recipient_count": recipients,
+				"status": "draft",
+			}},
+			options.UpdateOne().SetUpsert(true),
+		)
+		if err != nil {
+			_, _ = b.SendMessage(msg.Chat.Id, "<i>Could not create the broadcast draft. Please try again.</i>", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
+			return nil
+		}
 
+	}
 	action := "broadcast"
 	if pinAfterSend {
 		action = "broadcast and pin"
@@ -216,7 +226,8 @@ func HandleBroadcastCommand(b *gotgbot.Bot, ctx *ext.Context, settings *config.S
 		_, _ = db.DB.Collection("broadcast_drafts").DeleteOne(bg, bson.M{"admin_id": adminID, "draft_key": draftKey, "status": "draft"})
 		return err
 	}
-	return nil
+	_, err = db.DB.Collection("broadcast_drafts").UpdateOne(bg, bson.M{"admin_id": adminID, "draft_key": draftKey, "status": "draft"}, bson.M{"$set": bson.M{"presented_at": time.Now().UTC()}})
+	return err
 }
 
 func retryFailedBroadcastKeyboard(jobID any) *gotgbot.InlineKeyboardMarkup {
@@ -520,7 +531,7 @@ func reportBroadcast(ctx context.Context, bot *gotgbot.Bot, db *mongo.Database, 
 	if _, err := db.Collection("broadcast_drafts").DeleteOne(ctx, bson.M{"_id": job["draft_id"]}); err != nil {
 		return err
 	}
-	if _, err := db.Collection("broadcast_jobs").UpdateOne(ctx, bson.M{"_id": jobID}, bson.M{"$set": bson.M{"status": status, "counts": combined, "failed_count": counts["failed"], "last_reported_at": time.Now().UTC()}}); err != nil {
+	if _, err := db.Collection("broadcast_jobs").UpdateOne(ctx, bson.M{"_id": jobID, "status": "processing"}, bson.M{"$set": bson.M{"status": status, "counts": combined, "failed_count": counts["failed"], "last_reported_at": time.Now().UTC()}}); err != nil {
 		return err
 	}
 
@@ -662,8 +673,13 @@ func BroadcastChunk(ctx context.Context, bot *gotgbot.Bot, db *mongo.Database, i
 	return now.Add(time.Second), nil
 }
 func CancelBroadcast(ctx context.Context, db *mongo.Database, admin int64) (bool, error) {
+	// Race cancellation against the transactional draft-to-job transition.
+	draft, err := db.Collection("broadcast_drafts").DeleteOne(ctx, bson.M{"admin_id": admin, "status": bson.M{"$in": bson.A{"queued", "draft"}}})
+	if err != nil || draft.DeletedCount > 0 {
+		return err == nil, err
+	}
 	var job bson.M
-	err := db.Collection("broadcast_jobs").FindOneAndUpdate(ctx, bson.M{"admin_id": admin, "status": bson.M{"$in": bson.A{"preparing", "processing", "retry_requested"}}}, bson.M{"$set": bson.M{"status": "cancelled", "cancelled_at": time.Now().UTC()}}).Decode(&job)
+	err = db.Collection("broadcast_jobs").FindOneAndUpdate(ctx, bson.M{"admin_id": admin, "status": bson.M{"$in": bson.A{"preparing", "processing", "retry_requested"}}}, bson.M{"$set": bson.M{"status": "cancelled", "cancelled_at": time.Now().UTC()}}).Decode(&job)
 	if err == mongo.ErrNoDocuments {
 		return false, nil
 	}
