@@ -67,3 +67,5 @@ NODE_PATH="$TOOLS/node_modules" node Tests/verify-vercel.cjs
 ```
 
 The CI workflow runs checks only. It does not register bots or publish to Vercel. Disable automatic deployments on the project if manual release approval is required.
+
+Legacy databases are never reset at runtime. Historical versions accepted `LEGACY_MONGODB_DB_NAME` and revoked invites and cleared whole collections. Any future migration or backup plan requires separate operator review.
