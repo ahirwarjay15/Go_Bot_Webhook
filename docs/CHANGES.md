@@ -84,5 +84,5 @@ This list covers 77 paths relative to the original experimental snapshot bf90c20
 | Added | `internal/webhook/qstash.go` |
 | Added | `internal/webhook/recovery.go` |
 | Added | `internal/webhook/router.go` |
-| Added | `scripts/verify-vercel.cjs` |
+| Added | `Tests/verify-vercel.cjs` |
 | Added | `vercel.json` |

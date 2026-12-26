@@ -72,4 +72,4 @@ jobs:
       - name: Package Go endpoints offline from Vercel accounts
         run: |
           npm install --prefix "$RUNNER_TEMP/build" --ignore-scripts @vercel/go@42.0.1 @vercel/build-utils@15.17.0
-          NODE_PATH="$RUNNER_TEMP/build/node_modules" node scripts/verify-vercel.cjs
+          NODE_PATH="$RUNNER_TEMP/build/node_modules" node Tests/verify-vercel.cjs

@@ -77,7 +77,7 @@ go test -race ./... -count=1
 go test -race -tags integration ./... -count=1 -timeout=5m
 go test -tags integration -run '^$' -list '^Test' ./... | grep -c '^Test'
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -ldflags="-s -w" ./...
-GOMODCACHE="$(go env GOMODCACHE)" NODE_PATH="$PWD/../verify/node_modules" node scripts/verify-vercel.cjs
+GOMODCACHE="$(go env GOMODCACHE)" NODE_PATH="$PWD/../verify/node_modules" node Tests/verify-vercel.cjs
 git diff --exit-code -- go.mod go.sum
 ```
 

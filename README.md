@@ -63,7 +63,7 @@ go test -race -tags integration ./... -count=1 -timeout=5m
 go test -tags integration ./internal/webhook -count=1 -v
 TOOLS=$(mktemp -d)
 npm install --prefix "$TOOLS" --ignore-scripts @vercel/go@42.0.1 @vercel/build-utils@15.17.0
-NODE_PATH="$TOOLS/node_modules" node scripts/verify-vercel.cjs
+NODE_PATH="$TOOLS/node_modules" node Tests/verify-vercel.cjs
 ```
 
 The CI workflow runs checks only. It does not register bots or publish to Vercel. Disable automatic deployments on the project if manual release approval is required.
